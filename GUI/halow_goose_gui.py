@@ -32,6 +32,7 @@ from matplotlib.figure import Figure
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULTS_FILE = PROJECT_ROOT / "config" / "defaults.json"
 RUNS_DIR = PROJECT_ROOT / "runs"
+IS_WINDOWS = sys.platform == "win32"
 
 # Canonical iPadOS-inspired dark palette used by the user's HaLow applications.
 IPADOS_BACKGROUND = "#000000"
@@ -524,7 +525,9 @@ class SimulatorGui:
         self.log_box.configure(state="disabled")
 
     def _wsl_command(self, script: str, *arguments: str) -> list[str]:
-        return ["wsl.exe", "--cd", str(PROJECT_ROOT), "bash", script, *arguments]
+        if IS_WINDOWS:
+            return ["wsl.exe", "--cd", str(PROJECT_ROOT), "bash", script, *arguments]
+        return ["bash", script, *arguments]
 
     def _start_process(self, command: list[str], kind: str, run_dir: Path | None = None):
         if self.process is not None and self.process.poll() is None:
@@ -544,7 +547,8 @@ class SimulatorGui:
             self.process = subprocess.Popen(
                 command, cwd=PROJECT_ROOT, stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT, text=True, encoding="utf-8",
-                errors="replace", bufsize=1, creationflags=subprocess.CREATE_NO_WINDOW,
+                errors="replace", bufsize=1,
+                creationflags=subprocess.CREATE_NO_WINDOW if IS_WINDOWS else 0,
             )
         except (OSError, FileNotFoundError) as exc:
             self._operation_finished(127, f"Could not start the command: {exc}")
@@ -613,10 +617,13 @@ class SimulatorGui:
             parent=self.root,
         ):
             return
-        command = [
-            "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
-            "-File", str(PROJECT_ROOT / "install.ps1"), "-SkipGui",
-        ]
+        if IS_WINDOWS:
+            command = [
+                "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                "-File", str(PROJECT_ROOT / "install.ps1"), "-SkipGui",
+            ]
+        else:
+            command = ["bash", "./scripts/install_wsl.sh"]
         self._start_process(command, "installing")
 
     def show_manual_installation(self):
@@ -645,6 +652,28 @@ class SimulatorGui:
 
 7. Start the application:
    .\\launch_gui.ps1
+
+DIRECT INSTALLATION — UBUNTU / DEBIAN LINUX
+
+1. Open a terminal in the cloned repository.
+
+2. Install Python 3 GUI support:
+   sudo apt update
+   sudo apt install -y python3 python3-venv python3-tk
+
+3. Create the isolated GUI environment:
+   python3 -m venv .venv
+   .venv/bin/python -m pip install --upgrade pip
+   .venv/bin/python -m pip install -r GUI/requirements.txt
+
+4. Install build dependencies, build Python 2.7, and compile ns-3.23:
+   bash scripts/install_wsl.sh
+
+5. Verify the simulator:
+   bash scripts/check_installation.sh
+
+6. Start the Linux GUI:
+   .venv/bin/python GUI/halow_goose_gui.py
 
 The simulator remains HaLow-only, Layer 2, pure EDCA, and uses no RAW.
 Generated build files stay local and are excluded from Git.
@@ -738,7 +767,10 @@ Generated build files stay local and are excluded from Git.
 
     def open_run_folder(self):
         if self.current_run_dir and self.current_run_dir.exists():
-            os.startfile(self.current_run_dir)  # type: ignore[attr-defined]
+            if IS_WINDOWS:
+                os.startfile(self.current_run_dir)  # type: ignore[attr-defined]
+            else:
+                subprocess.Popen(["xdg-open", str(self.current_run_dir)])
         else:
             messagebox.showinfo("No run", "Load or complete a run first.", parent=self.root)
 
