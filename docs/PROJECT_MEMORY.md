@@ -48,33 +48,31 @@ Persistent project context for the ns-3.23 / imec-idlab IEEE 802.11ah simulation
 - 2026-12-21: Replaced GUI seed inputs with repeat-count fields for fixed scenarios and capacity sweeps. Future campaigns assign and record random seeds automatically. Added numbered per-run folders, emphasized and separated live/master logs, and Excel-ready campaign exports: a comprehensive per-run `results.csv`, combined event data, per-run TT/stream detail, and pooled GUI summaries. The exporter retains full configuration metadata and calculates reliability, latency distribution, retransmission, TT1--TT6/TT0, and GOOSE/SV/PTP statistics. Syntax checks, GUI self-test, and fixed/capacity export tests against completed run copies passed without launching ns-3 or another GUI.
 - 2026-12-21: Replaced the hard-coded random 2--5-publisher coincident GOOSE events with an exact GUI/CLI `coincidentIeds` setting; zero disables coincident events. Relabeled the existing retransmission controls as IEC MinTime (`T1`) and MaxTime (`T0`) while retaining command-line compatibility and the simulator's doubling curve. Minimal Layer-2 compilation, GUI/default validation, a three-publisher coincident-event smoke test, and visual GUI inspection passed.
 - 2026-12-21: Replaced the synthetic general GOOSE timing defaults with the documented ABB SSC600 device profile: 4 ms MinTime (`T1`) and 10,000 ms MaxTime (`T0`). The Paper T1-1 preset intentionally retains its paper-specific 2/31 ms timing.
+- 2026-12-21: IDE-close handoff: GitHub `main` is the source of truth at `https://github.com/rodrigolange/IEC_61850-HaLow.git`. Feature commit `8194da8` contains repeat-count campaigns, automatic recorded seeds, Excel-ready comprehensive CSV exports, separated campaign logs, exact simultaneous GOOSE publisher counts, and IEC-named MinTime/MaxTime controls. Commit `4f3116a` applies the ABB SSC600 4/10,000 ms default timing. The latest GUI self-test, defaults/preset validation, minimal six-module Layer-2 build, linkage check, three-publisher coincident-event smoke test, CSV export tests, and visual GUI inspection passed. Generated builds, environments, installer tests, and run outputs remain Git-ignored.
 
 ## Current project layout
 
-- `PROJECT_MEMORY.md`: this persistent context and completion log.
-- `AUDIT_80211AH_IEC61850_GOOSE.md`: detailed conformance audit, code evidence, standards evidence, and remediation plan.
-- `IEEE-802.11ah-ns-3/`: local simulator source and compiled build.
-- `IEEE-802.11ah-ns-3/scratch/iec61850-goose-edca.cc`: main GOOSE/EDCA simulation.
-- `IEEE-802.11ah-ns-3/scratch/iec61850-traffic-model.h`: reusable IEC 61850 traffic profiles, IED flow configuration, and measurement tag; includes the extension point for Sampled Values.
-- `IEEE-802.11ah-ns-3/results/tt_campaign/final/`: corrected 12-run event/TT CSV files and logs plus `tt_campaign_summary.csv`.
-- `IEEE-802.11ah-ns-3/results/tt_campaign/final/tt_class_plot_data.csv`: pooled TT0--TT6 percentages used by the all-class plot.
-- `IEEE-802.11ah-ns-3/results/tt_campaign/final/tt_ied_compliance_summary.csv`: strict publisher-level passed/tested results by TT class and network size.
-- `IEEE-802.11ah-ns-3/results/tt_campaign/audit_controls.csv`: post-fix 0 m and 100 m control results.
-- `IEEE-802.11ah-ns-3/run_tt_campaign.sh`: reproducible 12-run WSL campaign driver.
-- `IEEE-802.11ah-ns-3/README.md`: upstream documentation plus project-specific scenario and build instructions.
-- `Report/main.tex`: IEEE conference paper source.
-- `Report/references.bib`: report bibliography.
-- `Report/main.pdf`: verified three-page paper.
-- `Report/README.md`: Windows TeX Live build instructions.
-- `toolchains/src/Python-2.7.18/python.exe`: project-local interpreter used by waf under WSL2.
-- `HaLow-GOOSE-Simulator/`: standalone Git repository containing the complete distributable source, installers, GUI, report, documentation, and ignored local build/run products.
+- `GUI/halow_goose_gui.py`: iPadOS-inspired dark Windows/WSL control panel with fixed-scenario, Capacity Sweep, Run & Logs, and Results tabs plus a visible Exit button.
+- `config/defaults.json`: versioned defaults, including ABB SSC600 timing, repeat count, simultaneous-event count, and optional SV/PTP traffic.
+- `simulator/`: complete patched imec-idlab ns-3.23/IEEE 802.11ah source; generated `simulator/build/` remains ignored.
+- `simulator/scratch/iec61850-goose-edca.cc`: all-HaLow Layer-2 GOOSE, optional SV/PTP load, event/retransmission, simultaneous-event, and measurement scenario.
+- `simulator/scratch/iec61850-traffic-model.h`: reusable traffic profiles, IED flow configuration, protocol headers, and zero-airtime measurement tags.
+- `scripts/run_scenario.sh`: repeated fixed-scenario campaign driver with automatic seeds and separated logs.
+- `scripts/run_capacity_campaign.sh`: repeated zero-compliance pair-count sweep with emphasized per-test/per-run logging.
+- `scripts/aggregate_results.py`: Excel-friendly exporter producing comprehensive `results.csv` and combined event/TT/stream files.
+- `scripts/run_simulation.sh`: low-level single-run wrapper retaining original per-run CSVs and `run.log`.
+- `report/`: versioned LaTeX paper source, bibliography, README, and compiled PDF.
+- `docs/AUDIT_80211AH_IEC61850_GOOSE.md`: implementation and conformance audit.
+- `docs/PROJECT_MEMORY.md`: this persistent context and completion log.
+- `runs/`, `.venv/`, `.local/`, `.install-test/`, and simulator build products: local generated data intentionally excluded from Git.
 
 ## Pending work
 
 - The project now intentionally retains a protocol-faithful latency abstraction rather than implementing BER. Strict IEC 61850-8-1 bearer conformance still cannot be claimed for the direct, HaLow-only mapping because IEC 61850-8-1 specifies ISO/IEC 8802-3 frames.
-- Add `SampledValuesPublisher`, subscriber validation/sequence handling, and an installer using the existing `TrafficProfile::SampledValues` and `IedPairConfig` extension points when SV traffic is required.
+- SV and PTP currently model configurable periodic contention loads. If standards-decodable process-bus behavior is required, add IEC 61850-9-2/SV dataset semantics and a real PTP clock/synchronization model.
 - If standards-decodable GOOSE is implemented, add configured multicast/APPID, GoCB/data-set/SCL semantics, TAL and state/sequence subscriber checks, Wireshark packet validation, UCA-oriented tests, and independent implementation interoperability tests.
-- Run a 3600 s campaign across multiple seeds before treating the 650 s work-in-progress extrema as a mature study result.
+- Run 3600 s campaigns with multiple automatic repetitions before treating short-run extrema as mature study results.
 - Isolate the corrected 89--138 ms 95th-percentile tail into coincident contention, retransmission, PHY loss, and AP queueing components.
 - Sweep radius, MCS/link budget, payload, and competing EDCA traffic while keeping RAW disabled.
+- Regenerate or extend the paper whenever new campaign results are intended for publication; the current report predates the latest configurable campaign workflow.
 - Replace the anonymous review author line when author information is available.
