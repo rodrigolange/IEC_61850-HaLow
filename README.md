@@ -2,9 +2,9 @@
 
 A reproducible IEEE 802.11ah/ns-3 environment for studying IEC 61850 GOOSE
 latency and transfer-time compliance over a **HaLow-only, pure-EDCA network**.
-The repository includes the complete patched simulator source, the experiment,
-reference results, the IEEE paper, installation scripts, and a Windows control
-panel for non-specialist users.
+The repository includes the complete patched simulator source, experiment,
+reference results, installation scripts, and a Windows control panel for
+non-specialist users.
 
 ## Project description
 
@@ -16,10 +16,10 @@ stations. There are no wired links, conventional Wi-Fi radios, IP addresses,
 UDP sockets, or TCP connections in the simulated data path.
 
 The principal outputs are first-valid-copy event latency, eventual delivery
-reliability, recovery by GOOSE retransmission, and cumulative compliance with
-IEC 61850 TT1--TT6 deadlines. Results are reported both per event and per
-publisher IED, allowing experiments to ask how many IEDs satisfy a selected
-transfer-time requirement.
+reliability, recovery by GOOSE retransmission, cumulative compliance with IEC
+61850 TT1--TT6 deadlines, and per-flow frame response times. Optional periodic
+Sampled Values (SV) and PTP streams support wireless adaptations of the T1-1
+process-bus workloads while keeping every data hop on HaLow.
 
 ## Definitions
 
@@ -30,6 +30,11 @@ transfer-time requirement.
   increments `stNum`; repeated copies of that state increment `sqNum`.
 - **TAL:** Time Allowed to Live. A subscriber treats a publication state as
   stale if a valid refresh does not arrive within this announced interval.
+- **SV:** Sampled Values traffic is modeled as a configurable periodic Layer-2
+  publisher/subscriber stream. The T1-1 preset uses 140-byte MSDUs at 4800
+  frames/s per publisher.
+- **PTP:** optional periodic synchronization background load. It is a traffic
+  model for contention studies, not a complete clock-synchronization model.
 - **IEEE 802.11ah / Wi-Fi HaLow:** a sub-GHz wireless LAN technology intended
   for longer range and larger station populations than higher-frequency WLANs.
   This model uses 868 MHz and a 2 MHz channel.
@@ -63,6 +68,13 @@ second HaLow hop to the subscriber. The GUI accepts simulation duration in
 hours, while the run configuration also records the converted ns-3 duration in
 seconds for reproducibility.
 
+The **Paper T1-1** preset instead configures three mandatory GOOSE flows with
+160-byte MSDUs and 31 ms heartbeats, disables random physical events, and
+enables one SV flow with 140-byte MSDUs at 4800 frames/s. PTP remains optional.
+All periodic publishers release their first frame at the same post-association
+instant. This is a wireless workload inspired by the paper; it deliberately
+does not reproduce Ethernet switches, VLANs, Ethernet IFG, or 802.1Q queues.
+
 ## Scope and interpretation
 
 The model is intended for latency, contention, retransmission, scalability,
@@ -88,6 +100,9 @@ proof of IEC 61850-8-1 interoperability or product conformance.
 - Separates publisher processing, retransmission wait, HaLow network delay,
   subscriber processing, and total event transfer time.
 - Reports event and publisher-IED compliance for TT6 through TT1.
+- Generates configurable periodic SV and optional PTP traffic over the same
+  HaLow BSS and reports sent/received counts plus minimum, average, and maximum
+  per-flow response times.
 
 See [`docs/AUDIT_80211AH_IEC61850_GOOSE.md`](docs/AUDIT_80211AH_IEC61850_GOOSE.md)
 for the detailed protocol and implementation audit.
@@ -126,7 +141,7 @@ The application always includes a visible **Exit** button.
 
 ## Using the GUI
 
-1. Choose a preset or edit the topology and GOOSE fields in **Configure**.
+1. Choose a preset or edit the topology, GOOSE, SV, and PTP fields in **Configure**.
    This remains the fixed-pair workflow. Simulation duration is entered as
    hours and converted to seconds for ns-3.
 2. To find a scalability boundary, open **Capacity Sweep**. Choose the starting
@@ -150,6 +165,7 @@ Every run is self-contained under `runs/<timestamp>_n<pairs>_seed<seed>/`:
 - `configuration.json` — exact GUI inputs;
 - `events.csv` — one record per physical state change;
 - `tt_compliance.csv` — TT6–TT1 and TT0 summaries;
+- `stream_metrics.csv` — per-flow GOOSE, SV and PTP delivery and response time;
 - `run.log` — complete console output.
 
 A capacity sweep is stored under `runs/<timestamp>_sweep_<tt>/`. It contains
@@ -172,7 +188,10 @@ wsl --cd $Repo bash ./scripts/run_simulation.sh `
   --simTime=650 --nPairs=10 --gooseSize=200 `
   --T0=1000 --T1=2 --BeaconInterval=102400 `
   --rho=100 --seed=1 `
-  --publisherProcessingMs=0 --subscriberProcessingMs=0
+  --publisherProcessingMs=0 --subscriberProcessingMs=0 `
+  --enableGooseEvents=true --eventMin=300 --eventMax=600 `
+  --enableSv=false --nSvPairs=1 --svSize=140 --svRate=4800 --svTid=7 `
+  --enablePtp=false --ptpSize=255 --ptpPeriod=1000 --ptpTid=3
 ```
 
 From an Ubuntu/WSL shell, omit the `wsl --cd $Repo bash` prefix:
@@ -188,7 +207,7 @@ To rebuild explicitly:
 bash scripts/build_simulator.sh
 ```
 
-## Adding IEDs and future Sampled Values traffic
+## GOOSE, Sampled Values, and PTP traffic
 
 For identical GOOSE IED pairs, set `--nPairs` or use the GUI. The source uses a
 vector of `IedPairConfig` records, so heterogeneous pairs can be added without
@@ -198,12 +217,14 @@ contains:
 - `TrafficProfile` for protocol, MSDU, priority, and IED delays;
 - `IedPairConfig` for publisher/subscriber nodes and devices;
 - `LatencyTraceTag` for zero-airtime instrumentation;
-- `TrafficProfile::SampledValues(...)` with protocol value `0x88BA`.
+- `StreamTraceTag` for per-frame zero-airtime response-time instrumentation;
+- periodic SV and PTP publishers/subscribers;
+- `TrafficProfile::SampledValues(...)` with protocol value `0x88BA` and
+  `TrafficProfile::Ptp(...)` with protocol value `0x88F7`.
 
-An SV extension should add periodic `SampledValuesPublisher` and subscriber
-applications plus an installer consuming the existing profile and IED records.
-The HaLow topology, run manager, and result directory organization can remain
-unchanged.
+The periodic applications consume the same `IedPairConfig` structure and share
+the exact HaLow PHY, AP, EDCA queues, propagation model, and channel with GOOSE.
+No wired fallback, Ethernet switch, bridge, or VLAN is created.
 
 ## Repository layout
 
@@ -215,7 +236,6 @@ HaLow-GOOSE-Simulator/
 ├── config/                     versioned defaults
 ├── scripts/                    WSL install/build/run/check scripts
 ├── simulator/                  complete patched imec-idlab/ns-3.23 source
-├── report/                     IEEE LaTeX source and three-page PDF
 ├── docs/                       conformance audit and project memory
 └── runs/                       generated, Git-ignored run directories
 ```

@@ -8,6 +8,18 @@
   "rho": 100,
   "seed": 1,
   "publisherProcessingMs": 0,
-  "subscriberProcessingMs": 0
+  "subscriberProcessingMs": 0,
+  "eventMin": 300,
+  "eventMax": 600,
+  "enableGooseEvents": true,
+  "enableSv": false,
+  "nSvPairs": 1,
+  "svSize": 140,
+  "svRate": 4800,
+  "svTid": 7,
+  "enablePtp": false,
+  "ptpSize": 255,
+  "ptpPeriod": 1000,
+  "ptpTid": 3
 }
 

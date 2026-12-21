@@ -14,7 +14,7 @@ Example:
   scripts/run_simulation.sh --run-dir runs/baseline \
     --simTime=650 --nPairs=10 --rho=100 --seed=1
 
-The script creates events.csv, tt_compliance.csv, and run.log in PATH.
+The script creates events.csv, tt_compliance.csv, stream_metrics.csv, and run.log in PATH.
 EOF
 }
 
@@ -60,6 +60,7 @@ fi
 
 events_csv="${run_dir}/events.csv"
 tt_csv="${run_dir}/tt_compliance.csv"
+stream_csv="${run_dir}/stream_metrics.csv"
 log_file="${run_dir}/run.log"
 
 # ns-3.23's legacy CommandLine implementation truncates option values at a
@@ -70,6 +71,7 @@ log_file="${run_dir}/run.log"
 tmp_dir="$(mktemp -d /tmp/halow-goose-run.XXXXXX)"
 tmp_events_csv="${tmp_dir}/events.csv"
 tmp_tt_csv="${tmp_dir}/tt_compliance.csv"
+tmp_stream_csv="${tmp_dir}/stream_metrics.csv"
 cleanup() {
   rm -rf -- "${tmp_dir}"
 }
@@ -82,7 +84,8 @@ set +e
 LD_LIBRARY_PATH="${simulator_dir}/build${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
   "${binary}" "${args[@]}" \
   --csvOut="${tmp_events_csv}" \
-  --ttCsvOut="${tmp_tt_csv}" 2>&1 | tee "${log_file}"
+  --ttCsvOut="${tmp_tt_csv}" \
+  --streamCsvOut="${tmp_stream_csv}" 2>&1 | tee "${log_file}"
 status=${PIPESTATUS[0]}
 set -e
 
@@ -91,14 +94,16 @@ if [[ ${status} -ne 0 ]]; then
   exit "${status}"
 fi
 
-if [[ ! -s "${tmp_events_csv}" || ! -s "${tmp_tt_csv}" ]]; then
-  echo "[run] Simulation returned success but did not produce both CSV files" >&2
+if [[ ! -s "${tmp_events_csv}" || ! -s "${tmp_tt_csv}" || ! -s "${tmp_stream_csv}" ]]; then
+  echo "[run] Simulation returned success but did not produce all three CSV files" >&2
   exit 3
 fi
 
 mv -f -- "${tmp_events_csv}" "${events_csv}"
 mv -f -- "${tmp_tt_csv}" "${tt_csv}"
+mv -f -- "${tmp_stream_csv}" "${stream_csv}"
 echo "[run] Completed successfully"
 echo "[run] Events: ${events_csv}"
 echo "[run] TT compliance: ${tt_csv}"
+echo "[run] Stream metrics: ${stream_csv}"
 

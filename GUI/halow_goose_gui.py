@@ -65,7 +65,7 @@ class FieldSpec:
 FIELD_SPECS = (
     FieldSpec("simHours", "Simulation duration", "hours", float, 0.0014, 168,
               "Total simulated time in hours, including the five-second warm-up."),
-    FieldSpec("nPairs", "IED pairs", "pairs", int, 2, 1000,
+    FieldSpec("nPairs", "GOOSE IED pairs", "pairs", int, 1, 1000,
               "Each pair contains one publisher and one subscriber IED."),
     FieldSpec("gooseSize", "GOOSE MSDU", "bytes", int, 16, 4095,
               "Packet size before LLC/SNAP and IEEE 802.11 overhead."),
@@ -83,19 +83,46 @@ FIELD_SPECS = (
               "Physical event to MAC enqueue processing delay."),
     FieldSpec("subscriberProcessingMs", "Subscriber processing", "ms", float, 0, 10000,
               "Network reception to application delivery delay."),
+    FieldSpec("eventMin", "Minimum event interval", "s", float, 0.001, 86400,
+              "Minimum interval for random GOOSE state changes."),
+    FieldSpec("eventMax", "Maximum event interval", "s", float, 0.001, 86400,
+              "Maximum interval for random GOOSE state changes."),
+    FieldSpec("nSvPairs", "SV IED pairs", "pairs", int, 1, 1000,
+              "Each pair contains one SV publisher and intended subscriber."),
+    FieldSpec("svSize", "SV MSDU", "bytes", int, 12, 4095,
+              "Sampled Values frame size before wireless overhead."),
+    FieldSpec("svRate", "SV publication rate", "frame/s", float, 0.001, 100000,
+              "Periodic frames per second from every SV publisher."),
+    FieldSpec("svTid", "SV user priority", "TID", int, 0, 7,
+              "IEEE 802.11 user priority; the paper uses priority 7."),
+    FieldSpec("ptpSize", "PTP MSDU", "bytes", int, 12, 4095,
+              "Optional PTP background frame size."),
+    FieldSpec("ptpPeriod", "PTP period", "ms", float, 0.001, 3600000,
+              "Interval between optional PTP background frames."),
+    FieldSpec("ptpTid", "PTP user priority", "TID", int, 0, 7,
+              "IEEE 802.11 user priority for background PTP traffic."),
 )
 
 PRESETS = {
     "Quick test": {"simHours": 0.005555556, "nPairs": 2, "rho": 0, "seed": 1},
     "WiP baseline": {"simHours": 0.180555556, "nPairs": 10, "rho": 100, "seed": 1},
+    "Paper T1-1": {
+        "simHours": 0.005555556, "nPairs": 3, "gooseSize": 160,
+        "T0": 31, "T1": 2, "rho": 0, "enableGooseEvents": False,
+        "enableSv": True, "nSvPairs": 1, "svSize": 140,
+        "svRate": 4800, "svTid": 7, "enablePtp": False,
+        "ptpSize": 255, "ptpPeriod": 1000, "ptpTid": 3,
+    },
     "One hour": {"simHours": 1, "nPairs": 10, "rho": 100, "seed": 1},
 }
 
 
-def load_defaults() -> dict[str, float | int]:
+def load_defaults() -> dict[str, float | int | bool]:
     with DEFAULTS_FILE.open("r", encoding="utf-8") as stream:
         values = json.load(stream)
-    missing = [spec.key for spec in FIELD_SPECS if spec.key not in values]
+    required = [spec.key for spec in FIELD_SPECS]
+    required.extend(("enableGooseEvents", "enableSv", "enablePtp"))
+    missing = [key for key in required if key not in values]
     if missing:
         raise ValueError(f"Missing defaults: {', '.join(missing)}")
     return values
@@ -120,6 +147,11 @@ class SimulatorGui:
         self.fields: dict[str, ctk.StringVar] = {}
         self.sweep_fields: dict[str, ctk.StringVar] = {}
         self.defaults = load_defaults()
+        self.enable_goose_events = ctk.BooleanVar(
+            value=bool(self.defaults["enableGooseEvents"])
+        )
+        self.enable_sv = ctk.BooleanVar(value=bool(self.defaults["enableSv"]))
+        self.enable_ptp = ctk.BooleanVar(value=bool(self.defaults["enablePtp"]))
         RUNS_DIR.mkdir(parents=True, exist_ok=True)
 
         root.title("HaLow GOOSE Simulator")
@@ -255,9 +287,13 @@ class SimulatorGui:
 
         network = self._card(container)
         network.grid(row=1, column=0, sticky="nsew", padx=(4, 6), pady=0)
-        traffic = self._card(container)
-        traffic.grid(row=1, column=1, sticky="nsew", padx=(6, 4), pady=0)
-        for card in (network, traffic):
+        goose = self._card(container)
+        goose.grid(row=1, column=1, sticky="nsew", padx=(6, 4), pady=0)
+        sv = self._card(container)
+        sv.grid(row=2, column=0, sticky="nsew", padx=(4, 6), pady=(12, 0))
+        ptp = self._card(container)
+        ptp.grid(row=2, column=1, sticky="nsew", padx=(6, 4), pady=(12, 0))
+        for card in (network, goose, sv, ptp):
             card.grid_columnconfigure(0, weight=1)
 
         network_content = ctk.CTkFrame(network, fg_color="transparent")
@@ -266,29 +302,64 @@ class SimulatorGui:
             network_content, "Topology & radio",
             "The PHY remains 868 MHz, 2 MHz, MCS 8, pure EDCA and zero RAW."
         )
-        traffic_content = ctk.CTkFrame(traffic, fg_color="transparent")
-        traffic_content.pack(fill="both", expand=True, padx=20, pady=20)
+        goose_content = ctk.CTkFrame(goose, fg_color="transparent")
+        goose_content.pack(fill="both", expand=True, padx=20, pady=20)
         self._section_title(
-            traffic_content, "GOOSE & timing",
-            "Message size, retransmission timing and modeled IED processing."
+            goose_content, "GOOSE & timing",
+            "GOOSE is always present. Configure periodic load and optional state changes."
+        )
+        self._add_toggle(
+            goose_content, "Generate physical GOOSE events",
+            "Disable for a paper-style periodic emergency workload.",
+            self.enable_goose_events,
+        )
+
+        sv_content = ctk.CTkFrame(sv, fg_color="transparent")
+        sv_content.pack(fill="both", expand=True, padx=20, pady=20)
+        self._section_title(
+            sv_content, "Sampled Values",
+            "Optional periodic SV traffic sharing the same HaLow BSS."
+        )
+        self._add_toggle(
+            sv_content, "Enable SV traffic",
+            "The paper uses 140 bytes at 4,800 frames/s per MU.", self.enable_sv,
+        )
+
+        ptp_content = ctk.CTkFrame(ptp, fg_color="transparent")
+        ptp_content.pack(fill="both", expand=True, padx=20, pady=20)
+        self._section_title(
+            ptp_content, "PTP background",
+            "Optional periodic synchronization load over HaLow."
+        )
+        self._add_toggle(
+            ptp_content, "Enable PTP traffic",
+            "Adds one PTP publisher/subscriber flow.", self.enable_ptp,
         )
 
         network_keys = {"simHours", "nPairs", "BeaconInterval", "rho", "seed"}
-        network_row = 2
-        traffic_row = 2
+        goose_keys = {
+            "gooseSize", "T0", "T1", "publisherProcessingMs",
+            "subscriberProcessingMs", "eventMin", "eventMax",
+        }
+        sv_keys = {"nSvPairs", "svSize", "svRate", "svTid"}
+        ptp_keys = {"ptpSize", "ptpPeriod", "ptpTid"}
         for spec in FIELD_SPECS:
             variable = ctk.StringVar(value=format_number(self.defaults[spec.key]))
             self.fields[spec.key] = variable
-            parent = network_content if spec.key in network_keys else traffic_content
-            row = network_row if spec.key in network_keys else traffic_row
-            self._add_field(parent, row, spec, variable)
             if spec.key in network_keys:
-                network_row += 1
+                parent = network_content
+            elif spec.key in goose_keys:
+                parent = goose_content
+            elif spec.key in sv_keys:
+                parent = sv_content
+            elif spec.key in ptp_keys:
+                parent = ptp_content
             else:
-                traffic_row += 1
+                raise ValueError(f"No Configure card assigned for {spec.key}")
+            self._add_field(parent, 0, spec, variable)
 
         action_card = self._card(container)
-        action_card.grid(row=2, column=0, columnspan=2, sticky="ew", padx=4, pady=(12, 4))
+        action_card.grid(row=3, column=0, columnspan=2, sticky="ew", padx=4, pady=(12, 4))
         action_card.grid_columnconfigure(0, weight=1)
         ctk.CTkLabel(
             action_card,
@@ -323,6 +394,25 @@ class SimulatorGui:
             font=self._font(11, "bold"),
         )
         self.run_button.grid(row=0, column=4, padx=(8, 20), pady=12)
+
+    def _add_toggle(self, parent, label: str, description: str, variable: ctk.BooleanVar):
+        row = ctk.CTkFrame(parent, fg_color="transparent")
+        row.pack(fill="x", pady=(0, 8))
+        labels = ctk.CTkFrame(row, fg_color="transparent")
+        labels.pack(side="left", fill="x", expand=True)
+        ctk.CTkLabel(
+            labels, text=label, text_color=IPADOS_LABEL,
+            font=self._font(11, "bold"),
+        ).pack(anchor="w")
+        ctk.CTkLabel(
+            labels, text=description, text_color=IPADOS_TERTIARY_LABEL,
+            font=self._font(9),
+        ).pack(anchor="w")
+        ctk.CTkSwitch(
+            row, text="", variable=variable, width=52,
+            progress_color=IPADOS_BLUE, button_color=IPADOS_LABEL,
+            button_hover_color=IPADOS_SECONDARY_LABEL,
+        ).pack(side="right", padx=(12, 0))
 
     def _add_field(self, parent, row: int, spec: FieldSpec, variable: ctk.StringVar):
         field = ctk.CTkFrame(parent, fg_color="transparent")
@@ -586,7 +676,7 @@ class SimulatorGui:
         table_card = self._card(body)
         table_card.grid(row=0, column=1, sticky="nsew", padx=(6, 0))
         ctk.CTkLabel(
-            table_card, text="TT compliance", text_color=IPADOS_LABEL,
+            table_card, text="Compliance & stream response", text_color=IPADOS_LABEL,
             font=self._font(15, "bold", display=True),
         ).pack(anchor="w", padx=16, pady=(16, 8))
         self.tt_text = ctk.CTkTextbox(
@@ -629,9 +719,12 @@ class SimulatorGui:
         for key, value in values.items():
             if key in self.fields:
                 self.fields[key].set(format_number(value))
+        self.enable_goose_events.set(bool(values["enableGooseEvents"]))
+        self.enable_sv.set(bool(values["enableSv"]))
+        self.enable_ptp.set(bool(values["enablePtp"]))
 
-    def _configuration(self) -> dict[str, float | int]:
-        values: dict[str, float | int] = {}
+    def _configuration(self) -> dict[str, float | int | bool]:
+        values: dict[str, float | int | bool] = {}
         for spec in FIELD_SPECS:
             raw = self.fields[spec.key].get().strip().replace(",", ".")
             try:
@@ -645,6 +738,11 @@ class SimulatorGui:
             values[spec.key] = value
         if float(values["T1"]) >= float(values["T0"]):
             raise ValueError("Initial retry T1 must be smaller than heartbeat T0.")
+        if float(values["eventMax"]) < float(values["eventMin"]):
+            raise ValueError("Maximum event interval must not be below the minimum.")
+        values["enableGooseEvents"] = self.enable_goose_events.get()
+        values["enableSv"] = self.enable_sv.get()
+        values["enablePtp"] = self.enable_ptp.get()
         values["simTime"] = float(values["simHours"]) * 3600.0
         return values
 
@@ -917,6 +1015,8 @@ Generated build files stay local and are excluded from Git.
             if spec.key == "simHours":
                 continue
             arguments.append(f"--{spec.key}={format_number(config[spec.key])}")
+        for key in ("enableGooseEvents", "enableSv", "enablePtp"):
+            arguments.append(f"--{key}={str(bool(config[key])).lower()}")
         self.run_path_text.set(str(run_dir))
         self._start_process(
             self._wsl_command("./scripts/run_simulation.sh", *arguments),
@@ -929,6 +1029,13 @@ Generated build files stay local and are excluded from Git.
             sweep_config = self._sweep_configuration()
         except ValueError as exc:
             messagebox.showerror("Invalid sweep configuration", str(exc), parent=self.root)
+            return
+        if not bool(fixed_config["enableGooseEvents"]):
+            messagebox.showerror(
+                "GOOSE events disabled",
+                "Capacity Sweep evaluates event compliance. Enable physical GOOSE events in Configure first.",
+                parent=self.root,
+            )
             return
 
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -959,6 +1066,8 @@ Generated build files stay local and are excluded from Git.
             if spec.key in {"simHours", "nPairs", "seed"}:
                 continue
             arguments.append(f"--{spec.key}={format_number(fixed_config[spec.key])}")
+        for key in ("enableGooseEvents", "enableSv", "enablePtp"):
+            arguments.append(f"--{key}={str(bool(fixed_config[key])).lower()}")
         self.current_sweep_dir = sweep_dir
         self.sweep_path_text.set(str(sweep_dir))
         self.run_path_text.set(str(sweep_dir))
@@ -1096,6 +1205,7 @@ Generated build files stay local and are excluded from Git.
     def load_results(self, run_dir: Path):
         event_file = run_dir / "events.csv"
         tt_file = run_dir / "tt_compliance.csv"
+        stream_file = run_dir / "stream_metrics.csv"
         if not event_file.exists() or not tt_file.exists():
             messagebox.showerror(
                 "Incomplete run",
@@ -1108,6 +1218,11 @@ Generated build files stay local and are excluded from Git.
                 events = list(csv.DictReader(stream))
             with tt_file.open("r", encoding="utf-8", newline="") as stream:
                 tt_rows = list(csv.DictReader(stream))
+            if stream_file.exists():
+                with stream_file.open("r", encoding="utf-8", newline="") as stream:
+                    stream_rows = list(csv.DictReader(stream))
+            else:
+                stream_rows = []
         except (OSError, csv.Error) as exc:
             messagebox.showerror("Read failed", str(exc), parent=self.root)
             return
@@ -1130,7 +1245,7 @@ Generated build files stay local and are excluded from Git.
         )
         self.summary_values["recovered"].set(str(recovered))
         self._draw_results(delivered, tt_rows)
-        self._write_tt_table(tt_rows)
+        self._write_tt_table(tt_rows, stream_rows)
 
     def _draw_results(self, delivered: list[dict[str, str]], tt_rows: list[dict[str, str]]):
         self.latency_axis.clear()
@@ -1187,7 +1302,9 @@ Generated build files stay local and are excluded from Git.
             )
         self.plot_canvas.draw_idle()
 
-    def _write_tt_table(self, rows: list[dict[str, str]]):
+    def _write_tt_table(
+        self, rows: list[dict[str, str]], stream_rows: list[dict[str, str]]
+    ):
         lines = ["Class  Limit     Events       IEDs", "─────  ────────  ───────────  ───────────"]
         for row in rows:
             deadline = row.get("deadline_ms", "")
@@ -1209,6 +1326,21 @@ Generated build files stay local and are excluded from Git.
             "", "TT0 is a late-delivery bin, not a passing class.",
             "Undelivered events fail every TT1–TT6 deadline.",
         ))
+        if stream_rows:
+            lines.extend((
+                "", "Per-flow frame response",
+                "Type   Flow  Received       Max latency    TT6",
+                "─────  ────  ─────────────  ─────────────  ───",
+            ))
+            for row in stream_rows:
+                received = f"{row.get('frames_received', '')}/{row.get('frames_sent', '')}"
+                maximum = row.get("max_latency_us", "")
+                max_text = f"{float(maximum):.3f} µs" if maximum else "—"
+                tt6 = "pass" if row.get("tt6_compliant") == "1" else "fail"
+                lines.append(
+                    f"{row.get('message_type', ''):<5}  {row.get('flow_id', ''):>4}  "
+                    f"{received:<13}  {max_text:<13}  {tt6}"
+                )
         self.tt_text.configure(state="normal")
         self.tt_text.delete("1.0", "end")
         self.tt_text.insert("end", "\n".join(lines))

@@ -3,13 +3,13 @@
  * Reusable IEC 61850 traffic-model definitions for the HaLow experiments.
  *
  * This file deliberately separates three concepts:
- *   - the IEC 61850 service being represented (GOOSE or Sampled Values),
+ *   - the represented service (GOOSE, Sampled Values, or PTP background),
  *   - the radio traffic profile (protocol number, MSDU size and user priority),
  *   - the two IED endpoints that own a publisher/subscriber flow.
  *
- * A future Sampled Values application can therefore reuse TrafficProfile,
- * IedPairConfig, PacketSocket transport and the latency-tag mechanism without
- * modifying the IEEE 802.11ah topology code.
+ * The installed periodic applications reuse TrafficProfile, IedPairConfig,
+ * PacketSocket transport and zero-airtime latency tags without changing the
+ * IEEE 802.11ah topology code.
  */
 
 #ifndef IEC61850_TRAFFIC_MODEL_H
@@ -25,11 +25,13 @@ namespace iec61850 {
 
 static const uint16_t GOOSE_PROTOCOL = 0x88B8;
 static const uint16_t SAMPLED_VALUES_PROTOCOL = 0x88BA;
+static const uint16_t PTP_PROTOCOL = 0x88F7;
 
 enum MessageType
 {
   MESSAGE_GOOSE,
-  MESSAGE_SAMPLED_VALUES
+  MESSAGE_SAMPLED_VALUES,
+  MESSAGE_PTP
 };
 
 enum EventKind
@@ -75,12 +77,7 @@ struct TrafficProfile
     return p;
   }
 
-  /**
-   * Ready-to-use profile metadata for a future IEC 61869-9 / IEC 61850-9-2
-   * Sampled Values publisher.  No SV application is installed by this GOOSE
-   * scenario; this factory fixes the extension point and avoids duplicating
-   * transport/topology configuration when that application is added.
-   */
+  /** Traffic metadata for the optional periodic Sampled Values load model. */
   static TrafficProfile SampledValues (uint32_t size, uint8_t userPriority,
                                        Time publisherDelay, Time subscriberDelay)
   {
@@ -92,6 +89,19 @@ struct TrafficProfile
     p.tid = userPriority;
     p.publisherProcessingDelay = publisherDelay;
     p.subscriberProcessingDelay = subscriberDelay;
+    return p;
+  }
+
+  static TrafficProfile Ptp (uint32_t size, uint8_t userPriority)
+  {
+    TrafficProfile p;
+    p.type = MESSAGE_PTP;
+    p.name = "PTP";
+    p.protocol = PTP_PROTOCOL;
+    p.msduSize = size;
+    p.tid = userPriority;
+    p.publisherProcessingDelay = NanoSeconds (0);
+    p.subscriberProcessingDelay = NanoSeconds (0);
     return p;
   }
 
@@ -181,6 +191,69 @@ private:
   uint64_t m_txTimeNs;
   EventKind m_eventKind;
   bool m_eventFrame;
+};
+
+/** Zero-airtime identity and release timestamp for every measured stream frame. */
+class StreamTraceTag : public Tag
+{
+public:
+  StreamTraceTag ()
+    : m_messageType (MESSAGE_GOOSE), m_flowId (0), m_sequence (0), m_txTimeNs (0)
+  {
+  }
+
+  static TypeId GetTypeId (void)
+  {
+    static TypeId tid = TypeId ("ns3::iec61850::StreamTraceTag")
+      .SetParent<Tag> ()
+      .AddConstructor<StreamTraceTag> ();
+    return tid;
+  }
+
+  virtual TypeId GetInstanceTypeId (void) const { return GetTypeId (); }
+  virtual uint32_t GetSerializedSize (void) const { return 21; }
+
+  virtual void Serialize (TagBuffer buffer) const
+  {
+    buffer.WriteU8 (static_cast<uint8_t> (m_messageType));
+    buffer.WriteU32 (m_flowId);
+    buffer.WriteU64 (m_sequence);
+    buffer.WriteU64 (m_txTimeNs);
+  }
+
+  virtual void Deserialize (TagBuffer buffer)
+  {
+    m_messageType = static_cast<MessageType> (buffer.ReadU8 ());
+    m_flowId = buffer.ReadU32 ();
+    m_sequence = buffer.ReadU64 ();
+    m_txTimeNs = buffer.ReadU64 ();
+  }
+
+  virtual void Print (std::ostream &os) const
+  {
+    os << "type=" << static_cast<uint32_t> (m_messageType)
+       << " flowId=" << m_flowId << " sequence=" << m_sequence
+       << " txTimeNs=" << m_txTimeNs;
+  }
+
+  void Set (MessageType type, uint32_t flowId, uint64_t sequence, uint64_t txTimeNs)
+  {
+    m_messageType = type;
+    m_flowId = flowId;
+    m_sequence = sequence;
+    m_txTimeNs = txTimeNs;
+  }
+
+  MessageType GetMessageType (void) const { return m_messageType; }
+  uint32_t GetFlowId (void) const { return m_flowId; }
+  uint64_t GetSequence (void) const { return m_sequence; }
+  uint64_t GetTxTimeNs (void) const { return m_txTimeNs; }
+
+private:
+  MessageType m_messageType;
+  uint32_t m_flowId;
+  uint64_t m_sequence;
+  uint64_t m_txTimeNs;
 };
 
 } // namespace iec61850

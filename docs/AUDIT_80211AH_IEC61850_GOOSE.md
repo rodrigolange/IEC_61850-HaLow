@@ -5,7 +5,7 @@ Audited scenario: `IEEE-802.11ah-ns-3/scratch/iec61850-goose-edca.cc` and the lo
 
 ## Executive verdict
 
-The simulator can be described accurately as an **IEEE 802.11ah-only, pure-EDCA simulation of a protocol-faithful GOOSE latency model**. It cannot currently be described as a wire-compatible or conformant IEC 61850-8-1 GOOSE implementation.
+The simulator can be described accurately as an **IEEE 802.11ah-only, pure-EDCA simulation of a protocol-faithful GOOSE latency model with optional periodic SV and PTP traffic abstractions**. It cannot currently be described as a wire-compatible or conformant IEC 61850-8-1/9-2 implementation.
 
 | Audit item | Verdict | Evidence and qualification |
 |---|---:|---|
@@ -22,7 +22,7 @@ The simulator can be described accurately as an **IEEE 802.11ah-only, pure-EDCA 
 | SCL, GoCB, data set and data attributes | **Fail** | There is no IEC 61850-6 SCL configuration, `GSEControl`, configured data set, APPID/MAC association, configuration revision, typed data values, quality, or source timestamp. A numeric sensor/actuator pair identifier is not a GoCB reference. |
 | `stNum`/`sqNum` and retransmission concept | **Partial pass** | A physical event increments `stNum`, resets `sqNum`, publishes after the configured IED processing delay, and retransmits with increasing intervals. This is a protocol-faithful latency abstraction, but it is not sufficient to make the message a standards-decodable GOOSE PDU. |
 | TAL and subscriber state processing | **Partial pass** | TAL now describes the actual next publication interval. The subscriber expires stale state and rejects duplicate/out-of-order `stNum`/`sqNum` values. Complete conformance still requires `confRev`, `ndsCom`, `test`, data-set decoding, and the normative edge cases associated with those fields. |
-| IEC priority/VLAN semantics | **Not implemented** | `QosTag(6)` selects 802.11 user priority/TID 6 and AC_VO. It is not an IEEE 802.1Q VLAN header or PCP field. A defensible experiment may define this as an explicit Wi-Fi priority mapping, but it must not be reported as an on-wire IEC 61850 VLAN tag. |
+| IEC priority/VLAN semantics | **Experimental Wi-Fi mapping** | GOOSE uses TID 6, while optional SV and PTP TIDs are configurable. These values select IEEE 802.11 EDCA access categories; they are not IEEE 802.1Q VLAN headers or PCP fields. No VLAN or Ethernet-switch model is present. |
 | IEC 62351 GOOSE security | **Not implemented / study scope** | No authentication, signature, key management, or IEC 62351-6/9 function is modeled. If the claimed scope includes secured GOOSE, this is a conformance failure; otherwise it must be stated as an excluded feature. |
 | IEC/UCA conformance guarantee | **Fail** | There are no UCA conformance tests, standards-decodable packet captures, independent certification, or interoperability tests against a real IED/library. |
 
@@ -49,6 +49,10 @@ These behaviors approximate GOOSE retransmission traffic, but the interval list 
 
 The receiver performs logical flow filtering, TAL expiry, strict state/sequence progression, configurable subscriber processing delay, and first-delivery accounting. It is still not a complete GOOSE subscriber because it cannot validate configuration revision, process `ndsCom`/`test`, decode a data set, or expose IEC quality and timestamp semantics.
 
+## Optional SV and PTP workload scope
+
+The simulator can add periodic Sampled Values and PTP publisher/subscriber flows to the same HaLow BSS. Their frame size, period or rate, pair count (SV), and IEEE 802.11 TID are configurable. A compact private flow/sequence header and zero-airtime trace tag support logical filtering and per-frame response-time measurement. These applications reproduce offered load and contention timing; they do not encode standards-decodable IEC 61850-9-2 Sampled Values or implement PTP clock synchronization. All first periodic frames are released at the same post-association instant for critical-instant experiments. There is no Ethernet device, switch queue, VLAN, bridge, or wired fallback.
+
 ## Required remediation before a stronger claim
 
 1. Implement the eight-byte GOOSE fixed header: APPID, Length, Reserved1, and Reserved2, with range/length validation.
@@ -62,7 +66,7 @@ The receiver performs logical flow filtering, TAL expiry, strict state/sequence 
 
 ## Consequences for the existing results and paper
 
-The latency results remain measurements of the implemented HaLow EDCA traffic model: packet size, IED processing parameters, event timing, retransmission schedule, TAL/state/sequence behavior, AP forwarding, contention, and first-copy recovery are represented. They are **not** evidence that a standards-conformant IEC 61850-8-1 wire stack meets the TT deadlines. The manuscript should use wording such as “protocol-faithful GOOSE latency model over IEEE 802.11ah” and disclose the compact state header and experimental direct wireless mapping.
+The latency results remain measurements of the implemented HaLow EDCA traffic model: packet size, IED processing parameters, event timing, retransmission schedule, optional periodic SV/PTP offered load, TAL/state/sequence behavior, AP forwarding, contention, per-frame response time, and first-copy recovery are represented. They are **not** evidence that a standards-conformant IEC 61850 wire stack meets the TT deadlines. The manuscript should disclose the compact headers and experimental direct wireless mapping.
 
 ## Standards evidence used
 
@@ -74,4 +78,4 @@ The latency results remain measurements of the implemented HaLow EDCA traffic mo
 
 ## Scope of the guarantee
 
-This source audit guarantees only that the audited scenario creates no non-802.11ah network path and installs no IP transport stack. It cannot guarantee complete IEEE 802.11ah conformance of the legacy simulator or IEC 61850/GOOSE conformance. On the contrary, the listed wire-format and service-model deviations demonstrate that the current GOOSE implementation is non-conformant.
+This source audit guarantees only that the audited scenario creates no non-802.11ah network path and installs no IP transport stack. It cannot guarantee complete IEEE 802.11ah conformance of the legacy simulator or IEC 61850 GOOSE/SV conformance. The listed wire-format and service-model deviations demonstrate that the traffic applications are non-conformant abstractions intended for wireless performance studies.

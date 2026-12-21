@@ -1,7 +1,7 @@
 /* -*- Mode:C++; c-file-style:"gnu"; indent-tabs-mode:nil; -*- */
 /*
- * Protocol-faithful GOOSE traffic over IEEE 802.11ah, pure EDCA
- * (no IP, no RAW/TIM).
+ * Protocol-faithful GOOSE traffic with optional periodic SV and PTP load over
+ * IEEE 802.11ah pure EDCA (no IP, no RAW/TIM, no wired network).
  *
  * Target: imec-idlab/IEEE-802.11ah-ns-3 (ns-3.23 based).
  *
@@ -26,8 +26,8 @@
  *   3. advertise an empty RPS (NRawStations=0 and SlotNum=0); and
  *   4. disable page slicing while keeping every station awake.
  *
- * Every GOOSE packet is tagged with user priority/TID 6, which maps to AC_VO
- * and therefore VO_EdcaTxopN.
+ * Every GOOSE packet is tagged with user priority/TID 6, which maps to AC_VO.
+ * Optional SV and PTP priorities are explicit experiment parameters.
  *
  * IEC 61850 GOOSE is normally link-layer multicast.  This old fork's HaLow AP
  * forwards associated unicast destinations and the all-stations group address,
@@ -62,8 +62,8 @@ namespace
 {
 
 const double WARMUP_SECONDS = 5.0;
-const double EVENT_MIN_SECONDS = 300.0;
-const double EVENT_MAX_SECONDS = 600.0;
+const double DEFAULT_EVENT_MIN_SECONDS = 300.0;
+const double DEFAULT_EVENT_MAX_SECONDS = 600.0;
 
 /**
  * Compact simulation representation of the GOOSE protocol data unit.
@@ -148,6 +148,50 @@ private:
 
 NS_OBJECT_ENSURE_REGISTERED (GooseApduHeader);
 NS_OBJECT_ENSURE_REGISTERED (LatencyTraceTag);
+NS_OBJECT_ENSURE_REGISTERED (StreamTraceTag);
+
+/** Compact flow identifier carried by periodic SV and PTP frames. */
+class PeriodicStreamHeader : public Header
+{
+public:
+  PeriodicStreamHeader () : m_flowId (0), m_sequence (0) {}
+
+  static TypeId GetTypeId (void)
+  {
+    static TypeId tid = TypeId ("ns3::PeriodicStreamHeader")
+      .SetParent<Header> ()
+      .AddConstructor<PeriodicStreamHeader> ();
+    return tid;
+  }
+
+  virtual TypeId GetInstanceTypeId (void) const { return GetTypeId (); }
+  virtual uint32_t GetSerializedSize (void) const { return 12; }
+  virtual void Serialize (Buffer::Iterator start) const
+  {
+    start.WriteHtonU32 (m_flowId);
+    start.WriteHtonU64 (m_sequence);
+  }
+  virtual uint32_t Deserialize (Buffer::Iterator start)
+  {
+    m_flowId = start.ReadNtohU32 ();
+    m_sequence = start.ReadNtohU64 ();
+    return GetSerializedSize ();
+  }
+  virtual void Print (std::ostream &os) const
+  {
+    os << "flowId=" << m_flowId << " sequence=" << m_sequence;
+  }
+  void SetFlowId (uint32_t value) { m_flowId = value; }
+  void SetSequence (uint64_t value) { m_sequence = value; }
+  uint32_t GetFlowId (void) const { return m_flowId; }
+  uint64_t GetSequence (void) const { return m_sequence; }
+
+private:
+  uint32_t m_flowId;
+  uint64_t m_sequence;
+};
+
+NS_OBJECT_ENSURE_REGISTERED (PeriodicStreamHeader);
 
 struct EventKey
 {
@@ -186,15 +230,155 @@ struct EventRecord
   uint64_t subscriberProcessingNs;
 };
 
+struct StreamAggregate
+{
+  StreamAggregate ()
+    : type (MESSAGE_GOOSE), flowId (0), tid (0), frameSize (0), periodNs (0),
+      sent (0), received (0), sumLatencyNs (0), minLatencyNs (0), maxLatencyNs (0)
+  {
+  }
+
+  MessageType type;
+  uint32_t flowId;
+  uint8_t tid;
+  uint32_t frameSize;
+  uint64_t periodNs;
+  uint64_t sent;
+  uint64_t received;
+  uint64_t sumLatencyNs;
+  uint64_t minLatencyNs;
+  uint64_t maxLatencyNs;
+};
+
+/** Per-flow frame response times for paper-style GOOSE, SV and PTP workloads. */
+class StreamStatistics
+{
+public:
+  void RegisterFlow (MessageType type, uint32_t flowId, uint8_t tid,
+                     uint32_t frameSize, Time period)
+  {
+    const std::pair<MessageType, uint32_t> key = std::make_pair (type, flowId);
+    StreamAggregate &record = m_streams[key];
+    record.type = type;
+    record.flowId = flowId;
+    record.tid = tid;
+    record.frameSize = frameSize;
+    record.periodNs = static_cast<uint64_t> (period.GetNanoSeconds ());
+  }
+
+  void RecordSent (MessageType type, uint32_t flowId)
+  {
+    ++m_streams[std::make_pair (type, flowId)].sent;
+  }
+
+  void RecordReceived (MessageType type, uint32_t flowId,
+                       uint64_t txTimeNs, uint64_t rxTimeNs)
+  {
+    StreamAggregate &record = m_streams[std::make_pair (type, flowId)];
+    const uint64_t latencyNs = rxTimeNs >= txTimeNs ? rxTimeNs - txTimeNs : 0;
+    ++record.received;
+    record.sumLatencyNs += latencyNs;
+    if (record.received == 1)
+      {
+        record.minLatencyNs = latencyNs;
+      }
+    else
+      {
+        record.minLatencyNs = std::min (record.minLatencyNs, latencyNs);
+      }
+    record.maxLatencyNs = std::max (record.maxLatencyNs, latencyNs);
+  }
+
+  void WriteCsv (const std::string &fileName) const
+  {
+    std::ofstream out (fileName.c_str (), std::ios::out | std::ios::trunc);
+    if (!out.is_open ())
+      {
+        NS_FATAL_ERROR ("Cannot open stream metrics CSV output file: " << fileName);
+      }
+    out << "message_type,flow_id,tid,frame_size_bytes,period_ms,frames_sent,"
+           "frames_received,delivery_percent,min_latency_us,avg_latency_us,"
+           "max_latency_us,max_latency_ms,tt6_compliant\n";
+    for (std::map<std::pair<MessageType, uint32_t>, StreamAggregate>::const_iterator
+         it = m_streams.begin (); it != m_streams.end (); ++it)
+      {
+        const StreamAggregate &r = it->second;
+        const double delivery = r.sent == 0 ? 0.0 : 100.0 * r.received / r.sent;
+        const double averageNs = r.received == 0 ? 0.0 :
+          static_cast<double> (r.sumLatencyNs) / r.received;
+        out << MessageTypeName (r.type) << ',' << r.flowId << ','
+            << static_cast<uint32_t> (r.tid) << ',' << r.frameSize << ','
+            << std::fixed << std::setprecision (6)
+            << static_cast<double> (r.periodNs) / 1e6 << ',' << r.sent << ','
+            << r.received << ',' << delivery << ',';
+        if (r.received > 0)
+          {
+            out << static_cast<double> (r.minLatencyNs) / 1e3 << ','
+                << averageNs / 1e3 << ','
+                << static_cast<double> (r.maxLatencyNs) / 1e3 << ','
+                << static_cast<double> (r.maxLatencyNs) / 1e6 << ','
+                << (r.sent > 0 && r.received == r.sent &&
+                    r.maxLatencyNs <= UINT64_C (3000000) ? 1 : 0);
+          }
+        else
+          {
+            out << ",,,,0";
+          }
+        out << '\n';
+      }
+  }
+
+  void PrintSummary (void) const
+  {
+    std::cout << "\nPeriodic/frame response-time streams:\n";
+    for (std::map<std::pair<MessageType, uint32_t>, StreamAggregate>::const_iterator
+         it = m_streams.begin (); it != m_streams.end (); ++it)
+      {
+        const StreamAggregate &r = it->second;
+        std::cout << "  " << MessageTypeName (r.type) << " flow " << r.flowId
+                  << ": " << r.received << "/" << r.sent << " received";
+        if (r.received > 0)
+          {
+            std::cout << ", max=" << std::fixed << std::setprecision (3)
+                      << static_cast<double> (r.maxLatencyNs) / 1e3 << " us";
+          }
+        std::cout << '\n';
+      }
+  }
+
+private:
+  static const char *MessageTypeName (MessageType type)
+  {
+    switch (type)
+      {
+      case MESSAGE_GOOSE: return "GOOSE";
+      case MESSAGE_SAMPLED_VALUES: return "SV";
+      case MESSAGE_PTP: return "PTP";
+      }
+    return "UNKNOWN";
+  }
+
+  std::map<std::pair<MessageType, uint32_t>, StreamAggregate> m_streams;
+};
+
 /** Central collection point for frame counters and first-delivery event data. */
 class GooseStatistics
 {
 public:
-  GooseStatistics () : m_framesSent (0), m_framesReceived (0) {}
+  GooseStatistics () : m_framesSent (0), m_framesReceived (0), m_streamStats (0) {}
 
-  void FrameSent ()
+  void SetStreamStatistics (StreamStatistics *streamStats)
+  {
+    m_streamStats = streamStats;
+  }
+
+  void FrameSent (uint32_t pairId)
   {
     ++m_framesSent;
+    if (m_streamStats)
+      {
+        m_streamStats->RecordSent (MESSAGE_GOOSE, pairId);
+      }
   }
 
   void RegisterEvent (uint32_t pairId, uint32_t stNum, EventKind kind,
@@ -215,7 +399,7 @@ public:
                       uint64_t deliveryTimeNs)
   {
     // Broadcast is used at L2; logical pair filtering is therefore essential.
-    if (header.GetGoCbRefId () != actuatorPairId || header.GetStNum () == 0)
+    if (header.GetGoCbRefId () != actuatorPairId)
       {
         return;
       }
@@ -223,6 +407,18 @@ public:
     // Count only frames accepted by their intended logical actuator.  Each
     // wireless broadcast is physically heard by all actuator STAs.
     ++m_framesReceived;
+    if (m_streamStats)
+      {
+        m_streamStats->RecordReceived (MESSAGE_GOOSE, actuatorPairId,
+          trace.GetTxTimeNs (), networkRxTimeNs);
+      }
+
+    // Stable-state GOOSE heartbeats are stream measurements but not physical
+    // events, so they do not enter the event-compliance data set.
+    if (header.GetStNum () == 0)
+      {
+        return;
+      }
 
     EventKey key = { header.GetGoCbRefId (), header.GetStNum () };
     std::map<EventKey, EventRecord>::iterator it = m_events.find (key);
@@ -471,6 +667,7 @@ private:
 
   uint64_t m_framesSent;
   uint64_t m_framesReceived;
+  StreamStatistics *m_streamStats;
   std::map<EventKey, EventRecord> m_events;
 };
 
@@ -489,14 +686,17 @@ public:
   GoosePublisher ()
     : m_pairId (0), m_t0 (Seconds (1)), m_t1 (MilliSeconds (2)),
       m_stats (0), m_stNum (0), m_sqNum (0), m_eventStartNs (0),
-      m_eventKind (EVENT_INDEPENDENT), m_inBurst (false), m_running (false)
+      m_eventKind (EVENT_INDEPENDENT), m_inBurst (false), m_running (false),
+      m_eventsEnabled (true), m_eventMinSeconds (DEFAULT_EVENT_MIN_SECONDS),
+      m_eventMaxSeconds (DEFAULT_EVENT_MAX_SECONDS)
   {
     m_independentRv = CreateObject<UniformRandomVariable> ();
   }
 
   void Configure (uint32_t pairId, Ptr<NetDevice> device,
                   const TrafficProfile &profile, Time t0, Time t1,
-                  GooseStatistics *stats)
+                  GooseStatistics *stats, bool eventsEnabled,
+                  double eventMinSeconds, double eventMaxSeconds)
   {
     m_pairId = pairId;
     m_device = device;
@@ -504,6 +704,9 @@ public:
     m_t0 = t0;
     m_t1 = t1;
     m_stats = stats;
+    m_eventsEnabled = eventsEnabled;
+    m_eventMinSeconds = eventMinSeconds;
+    m_eventMaxSeconds = eventMaxSeconds;
   }
 
   int64_t AssignStreams (int64_t stream)
@@ -557,7 +760,10 @@ private:
     // StartTime is set to WARMUP_SECONDS in main().
     SendFrame (m_t0); // initial steady-state publication, stNum=0, sqNum=0
     m_sendEvent = Simulator::Schedule (m_t0, &GoosePublisher::Heartbeat, this);
-    ScheduleNextIndependentEvent ();
+    if (m_eventsEnabled)
+      {
+        ScheduleNextIndependentEvent ();
+      }
   }
 
   virtual void StopApplication (void)
@@ -657,7 +863,7 @@ private:
     const int sent = m_socket->Send (packet);
     if (sent >= 0)
       {
-        m_stats->FrameSent ();
+        m_stats->FrameSent (m_pairId);
       }
     else
       {
@@ -668,8 +874,8 @@ private:
 
   void ScheduleNextIndependentEvent (void)
   {
-    const Time delay = Seconds (m_independentRv->GetValue (EVENT_MIN_SECONDS,
-                                                           EVENT_MAX_SECONDS));
+    const Time delay = Seconds (m_independentRv->GetValue (m_eventMinSeconds,
+                                                           m_eventMaxSeconds));
     m_independentEvent = Simulator::Schedule (delay,
       &GoosePublisher::IndependentEvent, this);
   }
@@ -693,6 +899,9 @@ private:
   EventKind m_eventKind;
   bool m_inBurst;
   bool m_running;
+  bool m_eventsEnabled;
+  double m_eventMinSeconds;
+  double m_eventMaxSeconds;
   Time m_currentInterval;
   EventId m_sendEvent;
   EventId m_independentEvent;
@@ -761,7 +970,7 @@ private:
           }
         packet->RemoveHeader (header);
 
-        if (header.GetGoCbRefId () != m_pairId || header.GetStNum () == 0)
+        if (header.GetGoCbRefId () != m_pairId)
           {
             continue;
           }
@@ -830,9 +1039,12 @@ class GooseIedInstaller
 {
 public:
   GooseIedInstaller (GooseStatistics *stats, Time t0, Time t1,
-                     Time publisherStart, Time stop)
+                     Time publisherStart, Time stop, bool eventsEnabled,
+                     double eventMinSeconds, double eventMaxSeconds)
     : m_stats (stats), m_t0 (t0), m_t1 (t1),
-      m_publisherStart (publisherStart), m_stop (stop)
+      m_publisherStart (publisherStart), m_stop (stop),
+      m_eventsEnabled (eventsEnabled), m_eventMinSeconds (eventMinSeconds),
+      m_eventMaxSeconds (eventMaxSeconds)
   {
   }
 
@@ -850,7 +1062,8 @@ public:
 
     Ptr<GoosePublisher> publisher = CreateObject<GoosePublisher> ();
     publisher->Configure (config.flowId, config.publisherDevice,
-                          config.profile, m_t0, m_t1, m_stats);
+                          config.profile, m_t0, m_t1, m_stats, m_eventsEnabled,
+                          m_eventMinSeconds, m_eventMaxSeconds);
     publisher->AssignStreams (stream);
     config.publisherNode->AddApplication (publisher);
     publisher->SetStartTime (m_publisherStart);
@@ -862,6 +1075,207 @@ private:
   GooseStatistics *m_stats;
   Time m_t0;
   Time m_t1;
+  Time m_publisherStart;
+  Time m_stop;
+  bool m_eventsEnabled;
+  double m_eventMinSeconds;
+  double m_eventMaxSeconds;
+};
+
+/** Periodic Layer-2 publisher used for Sampled Values and optional PTP load. */
+class PeriodicStreamPublisher : public Application
+{
+public:
+  PeriodicStreamPublisher ()
+    : m_flowId (0), m_period (MilliSeconds (1)), m_stats (0), m_sequence (0),
+      m_running (false)
+  {
+  }
+
+  void Configure (uint32_t flowId, Ptr<NetDevice> device,
+                  const TrafficProfile &profile, Time period,
+                  StreamStatistics *stats)
+  {
+    m_flowId = flowId;
+    m_device = device;
+    m_profile = profile;
+    m_period = period;
+    m_stats = stats;
+  }
+
+private:
+  virtual void StartApplication (void)
+  {
+    m_running = true;
+    m_socket = Socket::CreateSocket (GetNode (), PacketSocketFactory::GetTypeId ());
+    PacketSocketAddress local;
+    local.SetSingleDevice (m_device->GetIfIndex ());
+    local.SetProtocol (m_profile.protocol);
+    NS_ABORT_MSG_IF (m_socket->Bind (local) != 0,
+                     "Periodic publisher PacketSocket bind failed");
+    PacketSocketAddress remote;
+    remote.SetSingleDevice (m_device->GetIfIndex ());
+    remote.SetPhysicalAddress (Mac48Address::GetBroadcast ());
+    remote.SetProtocol (m_profile.protocol);
+    NS_ABORT_MSG_IF (m_socket->Connect (remote) != 0,
+                     "Periodic publisher PacketSocket connect failed");
+    SendFrame ();
+  }
+
+  virtual void StopApplication (void)
+  {
+    m_running = false;
+    Simulator::Cancel (m_sendEvent);
+    if (m_socket)
+      {
+        m_socket->Close ();
+      }
+  }
+
+  void SendFrame (void)
+  {
+    if (!m_running)
+      {
+        return;
+      }
+    PeriodicStreamHeader header;
+    header.SetFlowId (m_flowId);
+    header.SetSequence (m_sequence);
+    NS_ABORT_MSG_IF (m_profile.msduSize < header.GetSerializedSize (),
+                     "Periodic stream MSDU is smaller than its compact header");
+    Ptr<Packet> packet = Create<Packet> (
+      m_profile.msduSize - header.GetSerializedSize ());
+    packet->AddHeader (header);
+    const uint64_t nowNs = static_cast<uint64_t> (
+      Simulator::Now ().GetNanoSeconds ());
+    StreamTraceTag trace;
+    trace.Set (m_profile.type, m_flowId, m_sequence, nowNs);
+    packet->AddPacketTag (trace);
+    packet->AddPacketTag (QosTag (m_profile.tid));
+    if (m_socket->Send (packet) >= 0)
+      {
+        m_stats->RecordSent (m_profile.type, m_flowId);
+      }
+    ++m_sequence;
+    m_sendEvent = Simulator::Schedule (m_period,
+      &PeriodicStreamPublisher::SendFrame, this);
+  }
+
+  uint32_t m_flowId;
+  Ptr<NetDevice> m_device;
+  Ptr<Socket> m_socket;
+  TrafficProfile m_profile;
+  Time m_period;
+  StreamStatistics *m_stats;
+  uint64_t m_sequence;
+  bool m_running;
+  EventId m_sendEvent;
+};
+
+/** Intended receiver for one periodic SV or PTP flow. */
+class PeriodicStreamSubscriber : public Application
+{
+public:
+  PeriodicStreamSubscriber () : m_flowId (0), m_stats (0) {}
+
+  void Configure (uint32_t flowId, Ptr<NetDevice> device,
+                  const TrafficProfile &profile, StreamStatistics *stats)
+  {
+    m_flowId = flowId;
+    m_device = device;
+    m_profile = profile;
+    m_stats = stats;
+  }
+
+private:
+  virtual void StartApplication (void)
+  {
+    m_socket = Socket::CreateSocket (GetNode (), PacketSocketFactory::GetTypeId ());
+    PacketSocketAddress local;
+    local.SetSingleDevice (m_device->GetIfIndex ());
+    local.SetProtocol (m_profile.protocol);
+    NS_ABORT_MSG_IF (m_socket->Bind (local) != 0,
+                     "Periodic subscriber PacketSocket bind failed");
+    m_socket->SetRecvCallback (MakeCallback (
+      &PeriodicStreamSubscriber::Receive, this));
+  }
+
+  virtual void StopApplication (void)
+  {
+    if (m_socket)
+      {
+        m_socket->Close ();
+      }
+  }
+
+  void Receive (Ptr<Socket> socket)
+  {
+    Address from;
+    Ptr<Packet> packet;
+    while ((packet = socket->RecvFrom (from)))
+      {
+        PeriodicStreamHeader header;
+        StreamTraceTag trace;
+        if (packet->GetSize () < header.GetSerializedSize () ||
+            !packet->PeekPacketTag (trace))
+          {
+            continue;
+          }
+        packet->RemoveHeader (header);
+        if (header.GetFlowId () != m_flowId || trace.GetFlowId () != m_flowId ||
+            trace.GetMessageType () != m_profile.type ||
+            trace.GetSequence () != header.GetSequence ())
+          {
+            continue;
+          }
+        const uint64_t nowNs = static_cast<uint64_t> (
+          Simulator::Now ().GetNanoSeconds ());
+        m_stats->RecordReceived (m_profile.type, m_flowId,
+                                 trace.GetTxTimeNs (), nowNs);
+      }
+  }
+
+  uint32_t m_flowId;
+  Ptr<NetDevice> m_device;
+  Ptr<Socket> m_socket;
+  TrafficProfile m_profile;
+  StreamStatistics *m_stats;
+};
+
+class PeriodicIedInstaller
+{
+public:
+  PeriodicIedInstaller (StreamStatistics *stats, Time period,
+                        Time publisherStart, Time stop)
+    : m_stats (stats), m_period (period), m_publisherStart (publisherStart),
+      m_stop (stop)
+  {
+  }
+
+  void Install (const IedPairConfig &config) const
+  {
+    NS_ABORT_MSG_IF (config.profile.type == MESSAGE_GOOSE,
+                     "PeriodicIedInstaller requires SV or PTP traffic");
+    Ptr<PeriodicStreamSubscriber> subscriber =
+      CreateObject<PeriodicStreamSubscriber> ();
+    subscriber->Configure (config.flowId, config.subscriberDevice,
+                           config.profile, m_stats);
+    config.subscriberNode->AddApplication (subscriber);
+    subscriber->SetStartTime (Seconds (0));
+    subscriber->SetStopTime (m_stop);
+
+    Ptr<PeriodicStreamPublisher> publisher =
+      CreateObject<PeriodicStreamPublisher> ();
+    publisher->Configure (config.flowId, config.publisherDevice,
+                          config.profile, m_period, m_stats);
+    config.publisherNode->AddApplication (publisher);
+    publisher->SetStartTime (m_publisherStart);
+    publisher->SetStopTime (m_stop);
+  }
+
+private:
+  StreamStatistics *m_stats;
+  Time m_period;
   Time m_publisherStart;
   Time m_stop;
 };
@@ -877,10 +1291,13 @@ public:
     m_selectionRv = CreateObject<UniformRandomVariable> ();
   }
 
-  void Configure (const std::vector<Ptr<GoosePublisher> > &publishers, Time stopTime)
+  void Configure (const std::vector<Ptr<GoosePublisher> > &publishers, Time stopTime,
+                  double eventMinSeconds, double eventMaxSeconds)
   {
     m_publishers = publishers;
     m_stopTime = stopTime;
+    m_eventMinSeconds = eventMinSeconds;
+    m_eventMaxSeconds = eventMaxSeconds;
   }
 
   int64_t AssignStreams (int64_t stream)
@@ -906,8 +1323,8 @@ public:
 private:
   void ScheduleNext (void)
   {
-    const Time delay = Seconds (m_intervalRv->GetValue (EVENT_MIN_SECONDS,
-                                                        EVENT_MAX_SECONDS));
+    const Time delay = Seconds (m_intervalRv->GetValue (m_eventMinSeconds,
+                                                        m_eventMaxSeconds));
     if (Simulator::Now () + delay < m_stopTime)
       {
         m_event = Simulator::Schedule (delay, &CoincidentBurstGenerator::Fire, this);
@@ -946,6 +1363,8 @@ private:
   Ptr<UniformRandomVariable> m_intervalRv;
   Ptr<UniformRandomVariable> m_countRv;
   Ptr<UniformRandomVariable> m_selectionRv;
+  double m_eventMinSeconds;
+  double m_eventMaxSeconds;
 };
 
 } // anonymous namespace
@@ -963,8 +1382,21 @@ main (int argc, char *argv[])
   uint32_t nPairs = 10;
   double publisherProcessingMs = 0.0;
   double subscriberProcessingMs = 0.0;
+  bool enableGooseEvents = true;
+  double eventMinSeconds = DEFAULT_EVENT_MIN_SECONDS;
+  double eventMaxSeconds = DEFAULT_EVENT_MAX_SECONDS;
+  bool enableSv = false;
+  uint32_t nSvPairs = 1;
+  uint32_t svSize = 140;
+  double svRateHz = 4800.0;
+  uint32_t svTid = 7;
+  bool enablePtp = false;
+  uint32_t ptpSize = 255;
+  double ptpPeriodMs = 1000.0;
+  uint32_t ptpTid = 3;
   std::string csvOut = "goose_edca_latency_results.csv";
   std::string ttCsvOut = "goose_edca_tt_compliance.csv";
+  std::string streamCsvOut = "iec61850_stream_metrics.csv";
 
   CommandLine cmd;
   cmd.AddValue ("simTime", "Total simulation duration in seconds (includes 5 s warmup)", simTime);
@@ -977,8 +1409,21 @@ main (int argc, char *argv[])
   cmd.AddValue ("nPairs", "Number of sensor--actuator IED pairs", nPairs);
   cmd.AddValue ("publisherProcessingMs", "IED event-to-MAC processing delay in milliseconds", publisherProcessingMs);
   cmd.AddValue ("subscriberProcessingMs", "IED receive-to-application processing delay in milliseconds", subscriberProcessingMs);
+  cmd.AddValue ("enableGooseEvents", "Enable random independent and coincident GOOSE state changes", enableGooseEvents);
+  cmd.AddValue ("eventMin", "Minimum random GOOSE event interval in seconds", eventMinSeconds);
+  cmd.AddValue ("eventMax", "Maximum random GOOSE event interval in seconds", eventMaxSeconds);
+  cmd.AddValue ("enableSv", "Enable periodic Sampled Values traffic", enableSv);
+  cmd.AddValue ("nSvPairs", "Number of SV publisher/subscriber pairs", nSvPairs);
+  cmd.AddValue ("svSize", "SV MSDU size in bytes before LLC/SNAP and 802.11 overhead", svSize);
+  cmd.AddValue ("svRate", "SV frames per second per publisher", svRateHz);
+  cmd.AddValue ("svTid", "SV IEEE 802.11 user priority (0..7)", svTid);
+  cmd.AddValue ("enablePtp", "Enable periodic PTP background traffic", enablePtp);
+  cmd.AddValue ("ptpSize", "PTP MSDU size in bytes before LLC/SNAP and 802.11 overhead", ptpSize);
+  cmd.AddValue ("ptpPeriod", "PTP frame period in milliseconds", ptpPeriodMs);
+  cmd.AddValue ("ptpTid", "PTP IEEE 802.11 user priority (0..7)", ptpTid);
   cmd.AddValue ("csvOut", "Per-event CSV output path", csvOut);
   cmd.AddValue ("ttCsvOut", "IEC 61850 TT compliance CSV output path", ttCsvOut);
+  cmd.AddValue ("streamCsvOut", "Per-flow GOOSE/SV/PTP response-time CSV output path", streamCsvOut);
   cmd.Parse (argc, argv);
 
   NS_ABORT_MSG_IF (simTime <= WARMUP_SECONDS, "--simTime must be greater than the 5 s warmup");
@@ -986,9 +1431,16 @@ main (int argc, char *argv[])
   NS_ABORT_MSG_IF (t0Ms <= 0.0 || t1Ms <= 0.0 || t1Ms >= t0Ms,
                    "Require 0 < T1 < T0");
   NS_ABORT_MSG_IF (rho < 0.0, "--rho cannot be negative");
-  NS_ABORT_MSG_IF (nPairs < 2, "--nPairs must be at least 2 for coincident bursts");
+  NS_ABORT_MSG_IF (nPairs < 1, "--nPairs must be at least 1");
   NS_ABORT_MSG_IF (publisherProcessingMs < 0.0 || subscriberProcessingMs < 0.0,
                    "IED processing delays cannot be negative");
+  NS_ABORT_MSG_IF (eventMinSeconds <= 0.0 || eventMaxSeconds < eventMinSeconds,
+                   "Require 0 < eventMin <= eventMax");
+  NS_ABORT_MSG_IF (enableSv && nSvPairs < 1, "--nSvPairs must be at least 1");
+  NS_ABORT_MSG_IF (svSize < 12 || svRateHz <= 0.0 || svTid > 7,
+                   "Require svSize >= 12, svRate > 0 and svTid in 0..7");
+  NS_ABORT_MSG_IF (ptpSize < 12 || ptpPeriodMs <= 0.0 || ptpTid > 7,
+                   "Require ptpSize >= 12, ptpPeriod > 0 and ptpTid in 0..7");
 
   RngSeedManager::SetSeed (seed);
   RngSeedManager::SetRun (1);
@@ -997,9 +1449,23 @@ main (int argc, char *argv[])
   NodeContainer apNode;
   NodeContainer sensorNodes;
   NodeContainer actuatorNodes;
+  NodeContainer svPublisherNodes;
+  NodeContainer svSubscriberNodes;
+  NodeContainer ptpPublisherNodes;
+  NodeContainer ptpSubscriberNodes;
   apNode.Create (1);
   sensorNodes.Create (nPairs);
   actuatorNodes.Create (nPairs);
+  if (enableSv)
+    {
+      svPublisherNodes.Create (nSvPairs);
+      svSubscriberNodes.Create (nSvPairs);
+    }
+  if (enablePtp)
+    {
+      ptpPublisherNodes.Create (1);
+      ptpSubscriberNodes.Create (1);
+    }
 
   // AP at the origin; all 2*nPairs STAs are uniform over a disc of radius rho.
   MobilityHelper apMobility;
@@ -1020,6 +1486,10 @@ main (int argc, char *argv[])
   NodeContainer allStas;
   allStas.Add (sensorNodes);
   allStas.Add (actuatorNodes);
+  allStas.Add (svPublisherNodes);
+  allStas.Add (svSubscriberNodes);
+  allStas.Add (ptpPublisherNodes);
+  allStas.Add (ptpSubscriberNodes);
   staMobility.Install (allStas);
 
   // Start with an empty channel helper.  Default() already installs a loss
@@ -1058,6 +1528,20 @@ main (int argc, char *argv[])
                "S1gSupported", BooleanValue (true));
   NetDeviceContainer sensorDevices = wifi.Install (phy, mac, sensorNodes);
   NetDeviceContainer actuatorDevices = wifi.Install (phy, mac, actuatorNodes);
+  NetDeviceContainer svPublisherDevices;
+  NetDeviceContainer svSubscriberDevices;
+  NetDeviceContainer ptpPublisherDevices;
+  NetDeviceContainer ptpSubscriberDevices;
+  if (enableSv)
+    {
+      svPublisherDevices = wifi.Install (phy, mac, svPublisherNodes);
+      svSubscriberDevices = wifi.Install (phy, mac, svSubscriberNodes);
+    }
+  if (enablePtp)
+    {
+      ptpPublisherDevices = wifi.Install (phy, mac, ptpPublisherNodes);
+      ptpSubscriberDevices = wifi.Install (phy, mac, ptpSubscriberNodes);
+    }
 
   mac.SetType ("ns3::ApWifiMac",
                "Ssid", SsidValue (ssid),
@@ -1074,6 +1558,10 @@ main (int argc, char *argv[])
   NetDeviceContainer allDevices;
   allDevices.Add (sensorDevices);
   allDevices.Add (actuatorDevices);
+  allDevices.Add (svPublisherDevices);
+  allDevices.Add (svSubscriberDevices);
+  allDevices.Add (ptpPublisherDevices);
+  allDevices.Add (ptpSubscriberDevices);
   allDevices.Add (apDevice);
   for (uint32_t i = 0; i < allDevices.GetN (); ++i)
     {
@@ -1085,10 +1573,11 @@ main (int argc, char *argv[])
 
   // PacketSocketHelper is the complete protocol-stack installation.  No IP.
   PacketSocketHelper packetSocket;
-  packetSocket.Install (sensorNodes);
-  packetSocket.Install (actuatorNodes);
+  packetSocket.Install (allStas);
 
+  StreamStatistics streamStatistics;
   GooseStatistics statistics;
+  statistics.SetStreamStatistics (&streamStatistics);
   std::vector<Ptr<GoosePublisher> > publishers;
   const Time stopTime = Seconds (simTime);
   int64_t nextStream = 1000;
@@ -1096,9 +1585,7 @@ main (int argc, char *argv[])
     gooseSize, Seconds (publisherProcessingMs / 1000.0),
     Seconds (subscriberProcessingMs / 1000.0));
 
-  // The IED population is data-driven. To add heterogeneous IEDs, append
-  // entries with their own TrafficProfile rather than duplicating application
-  // setup code. The same description is the extension point for future SV.
+  // The GOOSE population remains data-driven and is always present.
   std::vector<IedPairConfig> iedPairs;
   for (uint32_t i = 0; i < nPairs; ++i)
     {
@@ -1110,21 +1597,70 @@ main (int argc, char *argv[])
       config.subscriberDevice = actuatorDevices.Get (i);
       config.profile = gooseProfile;
       iedPairs.push_back (config);
+      streamStatistics.RegisterFlow (MESSAGE_GOOSE, config.flowId,
+        gooseProfile.tid, gooseProfile.msduSize, MilliSeconds (t0Ms));
     }
 
   GooseIedInstaller iedInstaller (&statistics, Seconds (t0Ms / 1000.0),
-    Seconds (t1Ms / 1000.0), Seconds (WARMUP_SECONDS), stopTime);
+    Seconds (t1Ms / 1000.0), Seconds (WARMUP_SECONDS), stopTime,
+    enableGooseEvents, eventMinSeconds, eventMaxSeconds);
   for (uint32_t i = 0; i < iedPairs.size (); ++i)
     {
       publishers.push_back (iedInstaller.Install (iedPairs[i], nextStream));
       ++nextStream; // GoosePublisher consumes exactly one deterministic stream.
     }
 
-  Ptr<CoincidentBurstGenerator> bursts = CreateObject<CoincidentBurstGenerator> ();
-  bursts->Configure (publishers, stopTime);
-  bursts->AssignStreams (nextStream);
-  Simulator::Schedule (Seconds (WARMUP_SECONDS), &CoincidentBurstGenerator::Start, bursts);
-  Simulator::Schedule (stopTime, &CoincidentBurstGenerator::Stop, bursts);
+  if (enableSv)
+    {
+      const Time svPeriod = Seconds (1.0 / svRateHz);
+      const TrafficProfile svProfile = TrafficProfile::SampledValues (
+        svSize, static_cast<uint8_t> (svTid), NanoSeconds (0), NanoSeconds (0));
+      PeriodicIedInstaller svInstaller (&streamStatistics, svPeriod,
+        Seconds (WARMUP_SECONDS), stopTime);
+      for (uint32_t i = 0; i < nSvPairs; ++i)
+        {
+          IedPairConfig config;
+          config.flowId = i + 1;
+          config.publisherNode = svPublisherNodes.Get (i);
+          config.publisherDevice = svPublisherDevices.Get (i);
+          config.subscriberNode = svSubscriberNodes.Get (i);
+          config.subscriberDevice = svSubscriberDevices.Get (i);
+          config.profile = svProfile;
+          streamStatistics.RegisterFlow (MESSAGE_SAMPLED_VALUES, config.flowId,
+            svProfile.tid, svProfile.msduSize, svPeriod);
+          svInstaller.Install (config);
+        }
+    }
+
+  if (enablePtp)
+    {
+      const Time ptpPeriod = MilliSeconds (ptpPeriodMs);
+      const TrafficProfile ptpProfile = TrafficProfile::Ptp (
+        ptpSize, static_cast<uint8_t> (ptpTid));
+      IedPairConfig config;
+      config.flowId = 1;
+      config.publisherNode = ptpPublisherNodes.Get (0);
+      config.publisherDevice = ptpPublisherDevices.Get (0);
+      config.subscriberNode = ptpSubscriberNodes.Get (0);
+      config.subscriberDevice = ptpSubscriberDevices.Get (0);
+      config.profile = ptpProfile;
+      streamStatistics.RegisterFlow (MESSAGE_PTP, config.flowId,
+        ptpProfile.tid, ptpProfile.msduSize, ptpPeriod);
+      PeriodicIedInstaller ptpInstaller (&streamStatistics, ptpPeriod,
+        Seconds (WARMUP_SECONDS), stopTime);
+      ptpInstaller.Install (config);
+    }
+
+  Ptr<CoincidentBurstGenerator> bursts;
+  if (enableGooseEvents && nPairs >= 2)
+    {
+      bursts = CreateObject<CoincidentBurstGenerator> ();
+      bursts->Configure (publishers, stopTime, eventMinSeconds, eventMaxSeconds);
+      bursts->AssignStreams (nextStream);
+      Simulator::Schedule (Seconds (WARMUP_SECONDS),
+        &CoincidentBurstGenerator::Start, bursts);
+      Simulator::Schedule (stopTime, &CoincidentBurstGenerator::Stop, bursts);
+    }
 
   std::cout << "Protocol-faithful GOOSE latency model over 802.11ah pure EDCA\n"
             << "  topology: 1 AP, " << nPairs << " sensor STAs, " << nPairs
@@ -1133,17 +1669,32 @@ main (int argc, char *argv[])
             << "  MAC: QoS AC_VO (TID 6), RAW disabled, TIM sleep disabled\n"
             << "  GOOSE MSDU=" << gooseSize << " bytes, IED processing="
             << publisherProcessingMs << "+" << subscriberProcessingMs << " ms\n"
-            << "  warmup=" << WARMUP_SECONDS << " s, simTime=" << simTime << " s\n";
+            << "  GOOSE events=" << (enableGooseEvents ? "enabled" : "disabled")
+            << ", interval=" << eventMinSeconds << ".." << eventMaxSeconds << " s\n";
+  std::cout << "  SV=" << (enableSv ? "enabled" : "disabled");
+  if (enableSv)
+    {
+      std::cout << ", pairs=" << nSvPairs << ", rate=" << svRateHz << " frame/s";
+    }
+  std::cout << "\n  PTP=" << (enablePtp ? "enabled" : "disabled");
+  if (enablePtp)
+    {
+      std::cout << ", period=" << ptpPeriodMs << " ms";
+    }
+  std::cout << "\n  warmup=" << WARMUP_SECONDS << " s, simTime=" << simTime << " s\n";
 
   Simulator::Stop (stopTime);
   Simulator::Run ();
   statistics.WriteCsv (csvOut);
   statistics.WriteTtComplianceCsv (ttCsvOut);
+  streamStatistics.WriteCsv (streamCsvOut);
   statistics.PrintSummary ();
+  streamStatistics.PrintSummary ();
   Simulator::Destroy ();
 
   std::cout << "Per-event CSV written to: " << csvOut << std::endl;
   std::cout << "TT compliance CSV written to: " << ttCsvOut << std::endl;
+  std::cout << "Stream metrics CSV written to: " << streamCsvOut << std::endl;
   return 0;
 }
 
