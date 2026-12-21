@@ -1,0 +1,17 @@
+* text=auto
+
+# WSL/Linux entry points must remain executable-text compatible after a
+# Windows checkout. PowerShell and batch launchers retain Windows line endings.
+*.sh text eol=lf
+*.py text eol=lf
+simulator/waf text eol=lf
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+
+# Do not apply text conversion to published documents or simulator data files.
+*.pdf binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.fad binary

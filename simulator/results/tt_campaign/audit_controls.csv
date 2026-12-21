@@ -1,0 +1,3 @@
+case,n_pairs,rho_m,seed,events,delivered,delivery_percent,min_latency_ms,average_latency_ms,max_latency_ms
+co_located_after_fix,2,0,91,4,4,100.00,8.584000,15.175000,32.774000
+radius_100m_after_fix,2,100,92,4,4,100.00,8.584461,18.133466,33.271627

@@ -1,0 +1,8 @@
+tt_class,deadline_ms,10_ieds_percent,20_ieds_percent,40_ieds_percent,80_ieds_percent,interpretation
+TT6,3,0.00,0.00,0.00,0.00,cumulative_event_deadline_compliance
+TT5,10,57.69,63.41,71.64,61.54,cumulative_event_deadline_compliance
+TT4,20,61.54,75.61,77.61,76.92,cumulative_event_deadline_compliance
+TT3,100,84.62,97.56,91.04,90.00,cumulative_event_deadline_compliance
+TT2,500,100.00,100.00,100.00,99.23,cumulative_event_deadline_compliance
+TT1,1000,100.00,100.00,100.00,99.23,cumulative_event_deadline_compliance
+TT0,>1000,0.00,0.00,0.00,0.00,late_delivered_descriptive_not_compliance

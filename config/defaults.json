@@ -1,0 +1,13 @@
+{
+  "simHours": 0.180555556,
+  "nPairs": 10,
+  "gooseSize": 200,
+  "T0": 1000,
+  "T1": 2,
+  "BeaconInterval": 102400,
+  "rho": 100,
+  "seed": 1,
+  "publisherProcessingMs": 0,
+  "subscriberProcessingMs": 0
+}
+

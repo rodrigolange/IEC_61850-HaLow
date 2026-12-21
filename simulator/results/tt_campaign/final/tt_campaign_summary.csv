@@ -1,0 +1,5 @@
+total_ieds,publisher_pairs,seeds,event_records,delivered,delivery_percent,recovered,min_latency_ms,median_latency_ms,p95_latency_ms,average_latency_ms,max_latency_ms,tt6_percent,tt5_percent,tt4_percent,tt3_percent,tt2_percent,tt1_percent,tt0_late_percent
+10,5,3,26,26,100.00,2,8.584,8.590,138.050,37.430,201.850,0.00,57.69,61.54,84.62,100.00,100.00,0.00
+20,10,3,41,41,100.00,2,8.584,8.590,88.810,21.800,143.790,0.00,63.41,75.61,97.56,100.00,100.00,0.00
+40,20,3,67,67,100.00,3,8.584,8.580,112.170,23.700,139.450,0.00,71.64,77.61,91.04,100.00,100.00,0.00
+80,40,3,130,129,99.23,6,8.584,8.590,138.240,27.430,185.470,0.00,61.54,76.92,90.00,99.23,99.23,0.00

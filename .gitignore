@@ -1,0 +1,68 @@
+# Windows GUI environment
+.venv/
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+
+# Locally built Python 2 toolchain
+.local/
+toolchains/
+
+# ns-3/waf build products and caches
+simulator/build/
+simulator/.lock-waf*_build
+simulator/.lock-waf*
+simulator/.waf-*/
+simulator/.waf3-*/
+simulator/**/__pycache__/
+simulator/**/*.pyc
+
+# Generated runs (keep the directory itself)
+runs/*
+!runs/.gitkeep
+
+# Campaign console logs are regenerated from the retained scripts and CSV data
+simulator/results/**/*.log
+
+# LaTeX intermediate files; keep source and final PDF
+report/*.aux
+report/*.bbl
+report/*.blg
+report/*.fdb_latexmk
+report/*.fls
+report/*.log
+report/*.out
+report/*.synctex.gz
+report/tmp*/
+
+# Installer checks and editor/OS files
+.install-test/
+.vscode/
+.idea/
+.vs/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local logs, temporary files, archives, and packaging output
+*.tmp
+*.temp
+*.bak
+*.swp
+*.swo
+*~
+dist/
+artifacts/
+*.zip
+*.7z
+*.tar
+*.tar.gz
+

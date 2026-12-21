@@ -1,1 +1,243 @@
-# IEC_61850-HaLow
+# HaLow GOOSE Simulator
+
+A reproducible IEEE 802.11ah/ns-3 environment for studying IEC 61850 GOOSE
+latency and transfer-time compliance over a **HaLow-only, pure-EDCA network**.
+The repository includes the complete patched simulator source, the experiment,
+reference results, the IEEE paper, installation scripts, and a Windows control
+panel for non-specialist users.
+
+## Project description
+
+This project measures whether protection and automation messages exchanged by
+substation Intelligent Electronic Devices (IEDs) can meet IEC 61850 transfer-
+time requirements when the communication medium is exclusively IEEE 802.11ah.
+One HaLow access point forwards traffic between paired publisher and subscriber
+stations. There are no wired links, conventional Wi-Fi radios, IP addresses,
+UDP sockets, or TCP connections in the simulated data path.
+
+The principal outputs are first-valid-copy event latency, eventual delivery
+reliability, recovery by GOOSE retransmission, and cumulative compliance with
+IEC 61850 TT1--TT6 deadlines. Results are reported both per event and per
+publisher IED, allowing experiments to ask how many IEDs satisfy a selected
+transfer-time requirement.
+
+## Definitions
+
+- **IED:** an Intelligent Electronic Device that publishes or subscribes to
+  substation automation data. Each configured pair contains one sensor-side
+  publisher and one actuator-side subscriber.
+- **GOOSE:** Generic Object Oriented Substation Event messaging. A state change
+  increments `stNum`; repeated copies of that state increment `sqNum`.
+- **TAL:** Time Allowed to Live. A subscriber treats a publication state as
+  stale if a valid refresh does not arrive within this announced interval.
+- **IEEE 802.11ah / Wi-Fi HaLow:** a sub-GHz wireless LAN technology intended
+  for longer range and larger station populations than higher-frequency WLANs.
+  This model uses 868 MHz and a 2 MHz channel.
+- **EDCA:** Enhanced Distributed Channel Access. All GOOSE frames use QoS TID 6
+  and the voice access category (`AC_VO`).
+- **RAW:** Restricted Access Window. RAW is deliberately disabled in every
+  baseline experiment; all stations contend through EDCA at all times.
+- **First-valid-copy latency:** elapsed time from physical event onset to the
+  first valid copy accepted by the paired subscriber. If the original frame is
+  lost, this includes the wait for a surviving retransmission.
+- **Event compliance:** percentage of generated physical events delivered no
+  later than a TT deadline. An undelivered event fails every TT1--TT6 class.
+- **IED compliance:** a publisher passes a TT class only when every measured
+  event from that publisher meets that class's deadline.
+- **TT classes:** cumulative IEC 61850 transfer-time limits used by this study:
+  TT6 3 ms, TT5 10 ms, TT4 20 ms, TT3 100 ms, TT2 500 ms, and TT1 1000 ms.
+  TT0 is retained only as a descriptive bin for deliveries later than 1 s.
+
+## Simulated scenario
+
+The default GUI configuration uses one central AP, 10 publisher IEDs, and 10
+subscriber IEDs distributed within a 100 m radius. After a five-second
+association warm-up, publishers send one-second steady-state heartbeats.
+Independent state changes occur at uniformly distributed intervals between
+five and ten minutes. Additional coincident bursts select two to five
+publishers and trigger their state changes at exactly the same simulation time.
+
+Every event starts an immediate primary GOOSE publication followed by the
+configured exponential retransmission curve. The AP forwards each frame over a
+second HaLow hop to the subscriber. The GUI accepts simulation duration in
+hours, while the run configuration also records the converted ns-3 duration in
+seconds for reproducibility.
+
+## Scope and interpretation
+
+The model is intended for latency, contention, retransmission, scalability,
+and transfer-time studies. Its compact state header carries the fields needed
+by the GOOSE state machine, while measurement timestamps travel in zero-airtime
+ns-3 tags so instrumentation does not change the transmitted frame size.
+
+It is not a BER-encoded, wire-compatible IEC 61850-8-1 implementation. Directly
+mapping GOOSE protocol value `0x88B8` onto HaLow is an experimental research
+mapping because IEC 61850-8-1 defines an Ethernet SCSM. Consequently, results
+support performance analysis of this mapping but must not be presented as
+proof of IEC 61850-8-1 interoperability or product conformance.
+
+## What the model does
+
+- Uses IEEE 802.11ah on both sensor-to-AP and AP-to-actuator hops.
+- Uses 868 MHz, 2 MHz, fixed MCS 8 data and 650 kbit/s control modes.
+- Uses EDCA/AC_VO with TID 6, zero RAW assignments, no TIM sleep, and no cable,
+  conventional WLAN, IP, UDP, or TCP network.
+- Models GOOSE state changes, `stNum`/`sqNum`, TAL, heartbeat publication,
+  exponential retransmission, coincident events, duplicate/out-of-order
+  rejection, and first-valid-copy delivery.
+- Separates publisher processing, retransmission wait, HaLow network delay,
+  subscriber processing, and total event transfer time.
+- Reports event and publisher-IED compliance for TT6 through TT1.
+
+See [`docs/AUDIT_80211AH_IEC61850_GOOSE.md`](docs/AUDIT_80211AH_IEC61850_GOOSE.md)
+for the detailed protocol and implementation audit.
+
+## Fastest Windows installation
+
+Prerequisites:
+
+1. Windows 10/11 with WSL2 and an Ubuntu distribution.
+2. Python 3.11 or newer from [python.org](https://www.python.org/downloads/),
+   with **Add Python to PATH** enabled.
+
+If WSL2 is not installed, run this once in Administrator PowerShell and restart
+when Windows requests it:
+
+```powershell
+wsl --install -d Ubuntu
+```
+
+After cloning or downloading the repository, open PowerShell in its root and
+run:
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
+.\install.ps1
+.\launch_gui.ps1
+```
+
+The installer creates an isolated `.venv`, installs the two GUI packages,
+installs Ubuntu build dependencies, builds an in-tree repository-local Python 2.7.18
+for the legacy ns-3.23 waf scripts, compiles the simulator, and performs a
+smoke test. Nothing is installed into the repository's Git history.
+
+For later use, double-click **Launch GUI.bat** or run `./launch_gui.ps1`.
+The application always includes a visible **Exit** button.
+
+## Using the GUI
+
+1. Choose a preset or edit the topology and GOOSE fields in **Configure**.
+   Simulation duration is entered as hours and converted to seconds for ns-3.
+2. Select **Check installation**. If anything is missing, select
+   **Install / Repair**.
+   **Manual installation** shows copyable step-by-step commands inside the GUI.
+3. Select **Run simulation**. Build and simulator output is streamed into
+   **Run & Logs**.
+4. When the run completes, **Results** shows delivery statistics, the maximum
+   and per-event latency plot, TT-class compliance, and the publisher-IED table.
+5. Use **Open folder** to access the run's configuration, log, and CSV files.
+
+Every run is self-contained under `runs/<timestamp>_n<pairs>_seed<seed>/`:
+
+- `configuration.json` — exact GUI inputs;
+- `events.csv` — one record per physical state change;
+- `tt_compliance.csv` — TT6–TT1 and TT0 summaries;
+- `run.log` — complete console output.
+
+## Command-line use
+
+The same workflow works without the GUI:
+
+```powershell
+$Repo = (Get-Location).Path
+wsl --cd $Repo bash ./scripts/check_installation.sh
+wsl --cd $Repo bash ./scripts/run_simulation.sh `
+  --run-dir runs/example `
+  --simTime=650 --nPairs=10 --gooseSize=200 `
+  --T0=1000 --T1=2 --BeaconInterval=102400 `
+  --rho=100 --seed=1 `
+  --publisherProcessingMs=0 --subscriberProcessingMs=0
+```
+
+From an Ubuntu/WSL shell, omit the `wsl --cd $Repo bash` prefix:
+
+```bash
+bash scripts/run_simulation.sh --run-dir runs/example \
+  --simTime=650 --nPairs=10 --rho=100 --seed=1
+```
+
+To rebuild explicitly:
+
+```bash
+bash scripts/build_simulator.sh
+```
+
+## Adding IEDs and future Sampled Values traffic
+
+For identical GOOSE IED pairs, set `--nPairs` or use the GUI. The source uses a
+vector of `IedPairConfig` records, so heterogeneous pairs can be added without
+duplicating application setup. `simulator/scratch/iec61850-traffic-model.h`
+contains:
+
+- `TrafficProfile` for protocol, MSDU, priority, and IED delays;
+- `IedPairConfig` for publisher/subscriber nodes and devices;
+- `LatencyTraceTag` for zero-airtime instrumentation;
+- `TrafficProfile::SampledValues(...)` with protocol value `0x88BA`.
+
+An SV extension should add periodic `SampledValuesPublisher` and subscriber
+applications plus an installer consuming the existing profile and IED records.
+The HaLow topology, run manager, and result directory organization can remain
+unchanged.
+
+## Repository layout
+
+```text
+HaLow-GOOSE-Simulator/
+├── GUI/                        Windows GUI and Python requirements
+├── install.ps1                 one-command Windows/WSL installer
+├── launch_gui.ps1              GUI launcher
+├── config/                     versioned defaults
+├── scripts/                    WSL install/build/run/check scripts
+├── simulator/                  complete patched imec-idlab/ns-3.23 source
+├── report/                     IEEE LaTeX source and three-page PDF
+├── docs/                       conformance audit and project memory
+└── runs/                       generated, Git-ignored run directories
+```
+
+## Publishing the Git repository
+
+The embedded upstream `.git`, machine-specific build products, and local
+toolchain are intentionally absent. This folder is already initialized on the
+`main` branch and can be committed directly:
+
+```powershell
+git add .
+git commit -m "Initial HaLow GOOSE simulator"
+git remote add origin <your-repository-url>
+git push -u origin main
+```
+
+The full simulator source is sizeable. GitHub accepts it, but cloning may take
+longer than a typical Python-only project. Do not commit `.venv`, `.local`,
+`simulator/build`, or generated `runs`; `.gitignore` already excludes them.
+
+## Troubleshooting
+
+- **No WSL distribution:** run `wsl --install -d Ubuntu`, complete the Ubuntu
+  first-run username setup, and rerun `install.ps1`.
+- **Python not found:** install Python 3.11+ and enable *Add Python to PATH*.
+- **Build interrupted:** rerun `install.ps1` or use **Install / Repair**. The
+  Python source and completed dependencies are reused.
+- **Run produces no physical events:** the default event interval is 300–600 s;
+  use at least 650 s for a research run. The quick preset checks operation, not
+  event statistics.
+- **OneDrive delay:** keep the repository locally available/offline before a
+  large build. A short ASCII-only path such as `C:\Research\HaLow-GOOSE` can
+  improve performance but is not required.
+
+## Licensing
+
+The simulator preserves the upstream ns-3/imec-idlab license and authorship in
+`simulator/LICENSE` and `simulator/AUTHORS`. See [`THIRD_PARTY.md`](THIRD_PARTY.md)
+before redistribution.
+

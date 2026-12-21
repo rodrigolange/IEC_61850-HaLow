@@ -1,0 +1,5 @@
+pair_id,st_num,event_type,event_start_ns,delivered,recovered_via_retransmission,first_sq_num,first_tx_time_ns,rx_time_ns,latency_ns,latency_ms,mac_network_latency_ns,tt6_pass,tt5_pass,tt4_pass,tt3_pass,tt2_pass,tt1_pass,tt0_late_delivered
+1,1,coincident,356202212309,0,0,,,,,,,,0,0,0,0,0,0,0
+1,2,independent,367107521486,1,1,56,415129521486,479140357486,112032836000,112032.836000000,64010836000,0,0,0,0,0,0,1
+2,1,independent,351210207723,0,0,,,,,,,,0,0,0,0,0,0,0
+2,2,coincident,356202212309,0,0,,,,,,,,0,0,0,0,0,0,0

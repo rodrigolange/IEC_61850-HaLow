@@ -1,0 +1,8 @@
+tt_class,deadline_ms,application,event_total,event_compliant,event_compliance_percent,publisher_ieds_tested,publisher_ieds_compliant,ied_compliance_percent
+TT6,3,trips/blockings,15,0,0.000000,10,0,0.000000
+TT5,10.000000,releases/status changes,15,10,66.666667,10,5,50.000000
+TT4,20.000000,fast automatic interactions,15,12,80.000000,10,7,70.000000
+TT3,100.000000,slow automatic interactions,15,15,100.000000,10,10,100.000000
+TT2,500.000000,operator commands,15,15,100.000000,10,10,100.000000
+TT1,1000.000000,events/alarms,15,15,100.000000,10,10,100.000000
+TT0,>1000,files/events/log contents,15,0,0.000000,,,
