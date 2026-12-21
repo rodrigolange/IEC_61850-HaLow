@@ -1,7 +1,7 @@
 # HaLow GOOSE Simulator
 
 A reproducible IEEE 802.11ah/ns-3 environment for studying IEC 61850 GOOSE
-latency and transfer-time compliance over a **HaLow-only, pure-EDCA network**.
+latency and reliability over a **HaLow-only, pure-EDCA network**.
 The repository includes the complete patched simulator source, experiment,
 reference results, installation scripts, and a Windows control panel for
 non-specialist users.
@@ -106,6 +106,29 @@ proof of IEC 61850-8-1 interoperability or product conformance.
 
 See [`docs/AUDIT_80211AH_IEC61850_GOOSE.md`](docs/AUDIT_80211AH_IEC61850_GOOSE.md)
 for the detailed protocol and implementation audit.
+
+## Fastest Linux Installation
+
+On Ubuntu or Debian, open a terminal and run:
+
+```bash
+sudo apt update
+sudo apt install -y git python3 python3-venv python3-tk
+git clone https://github.com/rodrigolange/IEC_61850-HaLow.git
+cd IEC_61850-HaLow
+python3 -m venv .venv
+.venv/bin/python -m pip install --upgrade pip
+.venv/bin/python -m pip install -r GUI/requirements.txt
+bash scripts/install_wsl.sh
+.venv/bin/python GUI/halow_goose_gui.py
+```
+
+Despite its historical name, `install_wsl.sh` is also the native Linux
+installer. It installs the remaining build dependencies, builds the local
+Python 2.7.18 toolchain required by the legacy ns-3.23 waf scripts, compiles
+the simulator, and runs a smoke test. Later, start the application with the
+last command only. Use `bash scripts/check_installation.sh` whenever you want
+to verify the simulator independently.
 
 ## Fastest Windows installation
 
