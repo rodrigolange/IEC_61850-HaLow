@@ -116,6 +116,7 @@ class SimulatorGui:
         self.closing = False
         self.fields: dict[str, ctk.StringVar] = {}
         self.defaults = load_defaults()
+        RUNS_DIR.mkdir(parents=True, exist_ok=True)
 
         root.title("HaLow GOOSE Simulator")
         root.geometry("1480x920+24+24")
