@@ -113,9 +113,12 @@ class SimulatorGui:
         self.events: queue.Queue[tuple[str, object]] = queue.Queue()
         self.process: subprocess.Popen[str] | None = None
         self.process_kind = ""
+        self.process_dir: Path | None = None
         self.current_run_dir: Path | None = None
+        self.current_sweep_dir: Path | None = None
         self.closing = False
         self.fields: dict[str, ctk.StringVar] = {}
+        self.sweep_fields: dict[str, ctk.StringVar] = {}
         self.defaults = load_defaults()
         RUNS_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -194,12 +197,14 @@ class SimulatorGui:
         )
         self.tabs.pack(fill="both", expand=True, padx=24, pady=(0, 24))
         self.configure_tab = self.tabs.add("Configure")
+        self.sweep_tab = self.tabs.add("Capacity Sweep")
         self.run_tab = self.tabs.add("Run & Logs")
         self.results_tab = self.tabs.add("Results")
         self.tabs._segmented_button.configure(
             corner_radius=12, height=40, font=self._font(12, "bold")
         )
         self._build_configure_tab()
+        self._build_sweep_tab()
         self._build_run_tab()
         self._build_results_tab()
 
@@ -343,6 +348,137 @@ class SimulatorGui:
             field, text=spec.unit or " ", width=42,
             text_color=IPADOS_SECONDARY_LABEL, font=self._font(10),
         ).pack(side="left")
+
+    def _add_sweep_field(
+        self, parent, label: str, description: str, key: str, default: int
+    ):
+        variable = ctk.StringVar(value=str(default))
+        self.sweep_fields[key] = variable
+        field = ctk.CTkFrame(parent, fg_color="transparent")
+        field.pack(fill="x", pady=6)
+        labels = ctk.CTkFrame(field, fg_color="transparent")
+        labels.pack(side="left", fill="x", expand=True)
+        ctk.CTkLabel(
+            labels, text=label, text_color=IPADOS_LABEL,
+            font=self._font(11, "bold"),
+        ).pack(anchor="w")
+        ctk.CTkLabel(
+            labels, text=description, text_color=IPADOS_TERTIARY_LABEL,
+            font=self._font(9),
+        ).pack(anchor="w")
+        ctk.CTkEntry(
+            field, textvariable=variable, width=110, height=40,
+            fg_color=IPADOS_TERTIARY_BACKGROUND, border_color=IPADOS_SEPARATOR,
+            text_color=IPADOS_LABEL, corner_radius=12, justify="right",
+            font=self._font(11),
+        ).pack(side="right", padx=(12, 0))
+
+    def _build_sweep_tab(self):
+        container = ctk.CTkScrollableFrame(
+            self.sweep_tab, fg_color="transparent", corner_radius=0
+        )
+        container.pack(fill="both", expand=True, padx=16, pady=16)
+        container.grid_columnconfigure(0, weight=2)
+        container.grid_columnconfigure(1, weight=3)
+
+        setup_card = self._card(container)
+        setup_card.grid(row=0, column=0, sticky="nsew", padx=(4, 6), pady=(0, 12))
+        setup = ctk.CTkFrame(setup_card, fg_color="transparent")
+        setup.pack(fill="both", expand=True, padx=20, pady=20)
+        self._section_title(
+            setup, "Zero-compliance capacity sweep",
+            "Uses duration, radio and GOOSE parameters from Configure. Pair count and seed are swept here.",
+        )
+        self._add_sweep_field(setup, "Starting IED pairs", "First publisher/subscriber pair count.", "startPairs", 2)
+        self._add_sweep_field(setup, "Pair increment", "Pairs added after each tested load.", "pairStep", 2)
+        self._add_sweep_field(setup, "Maximum IED pairs", "Safety limit if zero compliance is not reached.", "maxPairs", 100)
+        self._add_sweep_field(setup, "Seeds per load", "Consecutive random seeds tested at every load.", "seeds", 3)
+        self._add_sweep_field(setup, "First seed", "First ns-3 seed; later seeds are consecutive.", "firstSeed", 1)
+        self._add_sweep_field(setup, "Zero levels to confirm", "Consecutive loads with zero compliant messages.", "confirmLevels", 2)
+
+        ctk.CTkLabel(
+            setup, text="GOOSE TRANSFER-TIME REQUIREMENT",
+            text_color=IPADOS_SECONDARY_LABEL, font=self._font(9, "bold"),
+        ).pack(anchor="w", pady=(14, 6))
+        self.sweep_tt_class = ctk.StringVar(value="TT3")
+        tt_selector = ctk.CTkSegmentedButton(
+            setup, values=["TT6", "TT5", "TT4", "TT3", "TT2", "TT1"],
+            variable=self.sweep_tt_class, height=38, corner_radius=12,
+            fg_color=IPADOS_TERTIARY_BACKGROUND,
+            selected_color=IPADOS_BLUE, selected_hover_color=IPADOS_BLUE_PRESSED,
+            unselected_color=IPADOS_TERTIARY_BACKGROUND,
+            unselected_hover_color="#48484a", font=self._font(10, "bold"),
+        )
+        tt_selector.pack(fill="x")
+
+        ctk.CTkLabel(
+            setup,
+            text="A load counts as zero only if every seed generated events and none met the selected deadline.",
+            text_color=IPADOS_SECONDARY_LABEL, font=self._font(9),
+            justify="left", wraplength=390,
+        ).pack(anchor="w", pady=(14, 12))
+        self.sweep_button = ctk.CTkButton(
+            setup, text="Run capacity sweep", command=self.run_capacity_sweep,
+            height=44, corner_radius=14, fg_color=IPADOS_BLUE,
+            hover_color=IPADOS_BLUE_PRESSED, font=self._font(11, "bold"),
+        )
+        self.sweep_button.pack(fill="x")
+
+        results_card = self._card(container)
+        results_card.grid(row=0, column=1, sticky="nsew", padx=(6, 4), pady=(0, 12))
+        toolbar = ctk.CTkFrame(results_card, fg_color="transparent")
+        toolbar.pack(fill="x", padx=16, pady=(16, 8))
+        self.sweep_path_text = ctk.StringVar(value="No sweep loaded")
+        ctk.CTkLabel(
+            toolbar, textvariable=self.sweep_path_text,
+            text_color=IPADOS_SECONDARY_LABEL, font=self._font(9),
+        ).pack(side="left", fill="x", expand=True)
+        ctk.CTkButton(
+            toolbar, text="Load sweep", command=self.choose_sweep,
+            width=100, height=36, corner_radius=12,
+            fg_color=IPADOS_TERTIARY_BACKGROUND, hover_color="#48484a",
+            font=self._font(10, "bold"),
+        ).pack(side="left", padx=6)
+        ctk.CTkButton(
+            toolbar, text="Open folder", command=self.open_sweep_folder,
+            width=105, height=36, corner_radius=12,
+            fg_color=IPADOS_TERTIARY_BACKGROUND, hover_color="#48484a",
+            font=self._font(10, "bold"),
+        ).pack(side="left")
+
+        self.sweep_result_text = ctk.StringVar(value="Run a sweep to find the zero-compliance boundary.")
+        ctk.CTkLabel(
+            results_card, textvariable=self.sweep_result_text,
+            text_color=IPADOS_LABEL, font=self._font(14, "bold", display=True),
+            justify="left",
+        ).pack(anchor="w", padx=20, pady=(2, 8))
+
+        self.sweep_figure = Figure(
+            figsize=(7.2, 3.2), dpi=100, facecolor=IPADOS_SECONDARY_BACKGROUND
+        )
+        self.sweep_axis = self.sweep_figure.add_subplot(111)
+        self.sweep_figure.subplots_adjust(left=0.12, right=0.97, top=0.88, bottom=0.20)
+        self.sweep_canvas = FigureCanvasTkAgg(self.sweep_figure, master=results_card)
+        self.sweep_canvas.get_tk_widget().pack(fill="both", expand=True, padx=12, pady=4)
+        self._draw_empty_sweep()
+
+        self.sweep_table = ctk.CTkTextbox(
+            results_card, height=150, fg_color="#111113", text_color="#d1d1d6",
+            corner_radius=12, font=ctk.CTkFont(family="Cascadia Mono", size=10),
+            wrap="none",
+        )
+        self.sweep_table.pack(fill="x", padx=12, pady=(6, 12))
+        self.sweep_table.insert("end", "Pairs  Total IEDs  Messages       Compliance  All seeds zero\n")
+        self.sweep_table.configure(state="disabled")
+
+    def _draw_empty_sweep(self):
+        self.sweep_axis.clear()
+        self._style_axis(self.sweep_axis, "Selected TT message compliance by system size")
+        self.sweep_axis.text(
+            0.5, 0.5, "No sweep results loaded", transform=self.sweep_axis.transAxes,
+            color=IPADOS_TERTIARY_LABEL, ha="center", va="center",
+        )
+        self.sweep_canvas.draw_idle()
 
     def _build_run_tab(self):
         content = ctk.CTkFrame(self.run_tab, fg_color="transparent")
@@ -512,6 +648,34 @@ class SimulatorGui:
         values["simTime"] = float(values["simHours"]) * 3600.0
         return values
 
+    def _sweep_configuration(self) -> dict[str, int | str]:
+        labels = {
+            "startPairs": "Starting IED pairs",
+            "pairStep": "Pair increment",
+            "maxPairs": "Maximum IED pairs",
+            "seeds": "Seeds per load",
+            "firstSeed": "First seed",
+            "confirmLevels": "Zero levels to confirm",
+        }
+        values: dict[str, int | str] = {}
+        for key, label in labels.items():
+            raw = self.sweep_fields[key].get().strip()
+            try:
+                value = int(raw)
+            except ValueError as exc:
+                raise ValueError(f"{label} must be a positive integer.") from exc
+            if value <= 0:
+                raise ValueError(f"{label} must be a positive integer.")
+            values[key] = value
+        if int(values["startPairs"]) > int(values["maxPairs"]):
+            raise ValueError("Starting IED pairs must not exceed maximum IED pairs.")
+        if int(values["maxPairs"]) > 1000:
+            raise ValueError("Maximum IED pairs must not exceed 1000.")
+        if int(values["firstSeed"]) + int(values["seeds"]) - 1 > 4294967295:
+            raise ValueError("The requested seed range exceeds ns-3's limit.")
+        values["ttClass"] = self.sweep_tt_class.get()
+        return values
+
     def _set_status(self, text: str, color: str):
         self.status_text.set(text.upper())
         self.status_dot.configure(text_color=color)
@@ -534,12 +698,17 @@ class SimulatorGui:
             messagebox.showinfo("Busy", "Another operation is already running.", parent=self.root)
             return
         self.process_kind = kind
-        self.current_run_dir = run_dir
+        self.process_dir = run_dir
+        if kind == "running":
+            self.current_run_dir = run_dir
+        elif kind == "sweeping":
+            self.current_sweep_dir = run_dir
         self.tabs.set("Run & Logs")
         self._append_log(f"$ {' '.join(command)}\n\n", clear=True)
         self._set_status(kind, IPADOS_ORANGE)
         self.cancel_button.configure(state="normal")
         self.run_button.configure(state="disabled")
+        self.sweep_button.configure(state="disabled")
         self.install_button.configure(state="disabled")
         self.check_button.configure(state="disabled")
 
@@ -579,10 +748,12 @@ class SimulatorGui:
 
     def _operation_finished(self, return_code: int, forced_message: str = ""):
         kind = self.process_kind
-        run_dir = self.current_run_dir
+        run_dir = self.process_dir
+        self.process_dir = None
         self.process = None
         self.cancel_button.configure(state="disabled")
         self.run_button.configure(state="normal")
+        self.sweep_button.configure(state="normal")
         self.install_button.configure(state="normal")
         self.check_button.configure(state="normal")
         if forced_message:
@@ -592,6 +763,9 @@ class SimulatorGui:
             if kind == "running" and run_dir is not None:
                 self.load_results(run_dir)
                 self.tabs.set("Results")
+            elif kind == "sweeping" and run_dir is not None:
+                self.load_sweep_results(run_dir)
+                self.tabs.set("Capacity Sweep")
             elif kind in {"installing", "checking"}:
                 self._append_log("\nOperation completed successfully.\n")
         else:
@@ -749,6 +923,50 @@ Generated build files stay local and are excluded from Git.
             "running", run_dir,
         )
 
+    def run_capacity_sweep(self):
+        try:
+            fixed_config = self._configuration()
+            sweep_config = self._sweep_configuration()
+        except ValueError as exc:
+            messagebox.showerror("Invalid sweep configuration", str(exc), parent=self.root)
+            return
+
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        sweep_name = f"{stamp}_sweep_{sweep_config['ttClass'].lower()}"
+        sweep_dir = RUNS_DIR / sweep_name
+        sweep_dir.mkdir(parents=True, exist_ok=False)
+        saved_config = {
+            "mode": "capacity_sweep",
+            "fixedParameters": fixed_config,
+            "sweep": sweep_config,
+        }
+        with (sweep_dir / "sweep_configuration.json").open("w", encoding="utf-8") as stream:
+            json.dump(saved_config, stream, indent=2)
+
+        relative_sweep = sweep_dir.relative_to(PROJECT_ROOT).as_posix()
+        arguments = [
+            "--sweep-dir", relative_sweep,
+            f"--start-pairs={sweep_config['startPairs']}",
+            f"--pair-step={sweep_config['pairStep']}",
+            f"--max-pairs={sweep_config['maxPairs']}",
+            f"--tt-class={sweep_config['ttClass']}",
+            f"--seeds={sweep_config['seeds']}",
+            f"--first-seed={sweep_config['firstSeed']}",
+            f"--confirm-levels={sweep_config['confirmLevels']}",
+            f"--simTime={format_number(fixed_config['simTime'])}",
+        ]
+        for spec in FIELD_SPECS:
+            if spec.key in {"simHours", "nPairs", "seed"}:
+                continue
+            arguments.append(f"--{spec.key}={format_number(fixed_config[spec.key])}")
+        self.current_sweep_dir = sweep_dir
+        self.sweep_path_text.set(str(sweep_dir))
+        self.run_path_text.set(str(sweep_dir))
+        self._start_process(
+            self._wsl_command("./scripts/run_capacity_sweep.sh", *arguments),
+            "sweeping", sweep_dir,
+        )
+
     def cancel_process(self):
         if self.process is None or self.process.poll() is not None:
             return
@@ -773,6 +991,107 @@ Generated build files stay local and are excluded from Git.
                 subprocess.Popen(["xdg-open", str(self.current_run_dir)])
         else:
             messagebox.showinfo("No run", "Load or complete a run first.", parent=self.root)
+
+    def choose_sweep(self):
+        selected = filedialog.askdirectory(
+            title="Select a capacity sweep", initialdir=RUNS_DIR, parent=self.root
+        )
+        if selected:
+            self.load_sweep_results(Path(selected))
+
+    def open_sweep_folder(self):
+        if self.current_sweep_dir and self.current_sweep_dir.exists():
+            if IS_WINDOWS:
+                os.startfile(self.current_sweep_dir)  # type: ignore[attr-defined]
+            else:
+                subprocess.Popen(["xdg-open", str(self.current_sweep_dir)])
+        else:
+            messagebox.showinfo(
+                "No sweep", "Load or complete a capacity sweep first.", parent=self.root
+            )
+
+    def load_sweep_results(self, sweep_dir: Path):
+        levels_file = sweep_dir / "sweep_levels.csv"
+        result_file = sweep_dir / "sweep_result.txt"
+        if not levels_file.exists() or not result_file.exists():
+            messagebox.showerror(
+                "Incomplete sweep",
+                "The selected directory does not contain sweep_levels.csv and sweep_result.txt.",
+                parent=self.root,
+            )
+            return
+        try:
+            with levels_file.open("r", encoding="utf-8", newline="") as stream:
+                rows = list(csv.DictReader(stream))
+            result = {}
+            for line in result_file.read_text(encoding="utf-8").splitlines():
+                if "=" in line:
+                    key, value = line.split("=", 1)
+                    result[key] = value
+        except (OSError, csv.Error, ValueError) as exc:
+            messagebox.showerror("Read failed", str(exc), parent=self.root)
+            return
+        if not rows:
+            messagebox.showerror("Empty sweep", "The sweep contains no tested loads.", parent=self.root)
+            return
+
+        self.current_sweep_dir = sweep_dir
+        self.sweep_path_text.set(str(sweep_dir))
+        tt_class = result.get("tt_class", "TT")
+        if result.get("stop_reason") == "confirmed_zero":
+            pairs = int(result["stop_pairs"])
+            levels = result.get("confirm_levels", "1")
+            self.sweep_result_text.set(
+                f"Confirmed zero {tt_class}-compliant messages at {pairs} pairs "
+                f"({pairs * 2} total IEDs) after {levels} consecutive loads."
+            )
+        else:
+            last_pairs = int(rows[-1]["pair_count"])
+            self.sweep_result_text.set(
+                f"No confirmed zero for {tt_class} through {last_pairs} pairs "
+                f"({last_pairs * 2} total IEDs)."
+            )
+
+        x_values = [int(row["total_ieds"]) for row in rows]
+        y_values = [float(row["event_compliance_percent"]) for row in rows]
+        zero_x = [
+            int(row["total_ieds"]) for row in rows if row.get("all_seeds_zero") == "1"
+        ]
+        self.sweep_axis.clear()
+        self._style_axis(self.sweep_axis, f"{tt_class} message compliance by system size")
+        self.sweep_axis.plot(
+            x_values, y_values, color=IPADOS_BLUE, marker="o", linewidth=2,
+            markersize=5, label="Pooled message compliance",
+        )
+        if zero_x:
+            self.sweep_axis.scatter(
+                zero_x, [0.0] * len(zero_x), color=IPADOS_RED, marker="X", s=70,
+                label="All seeds zero", zorder=4,
+            )
+        self.sweep_axis.set_xlabel("Total communicating IEDs (publishers + subscribers)")
+        self.sweep_axis.set_ylabel("Compliant messages (%)")
+        self.sweep_axis.set_ylim(-3, 103)
+        self.sweep_axis.legend(
+            facecolor="#111113", edgecolor=IPADOS_SEPARATOR,
+            labelcolor=IPADOS_LABEL, fontsize=8, loc="best",
+        )
+        self.sweep_canvas.draw_idle()
+
+        lines = [
+            "Pairs  Total IEDs  Messages       Compliance  All seeds zero",
+            "─────  ──────────  ─────────────  ──────────  ──────────────",
+        ]
+        for row in rows:
+            messages = f"{row['event_compliant']}/{row['event_total']}"
+            zero = "yes" if row.get("all_seeds_zero") == "1" else "no"
+            lines.append(
+                f"{int(row['pair_count']):>5}  {int(row['total_ieds']):>10}  "
+                f"{messages:>13}  {float(row['event_compliance_percent']):>9.2f}%  {zero:>14}"
+            )
+        self.sweep_table.configure(state="normal")
+        self.sweep_table.delete("1.0", "end")
+        self.sweep_table.insert("end", "\n".join(lines))
+        self.sweep_table.configure(state="disabled")
 
     def load_results(self, run_dir: Path):
         event_file = run_dir / "events.csv"
@@ -915,6 +1234,7 @@ def self_test() -> int:
         PROJECT_ROOT / "simulator" / "scratch" / "iec61850-traffic-model.h",
         PROJECT_ROOT / "scripts" / "install_wsl.sh",
         PROJECT_ROOT / "scripts" / "run_simulation.sh",
+        PROJECT_ROOT / "scripts" / "run_capacity_sweep.sh",
     ) if not path.exists()]
     if missing:
         print("Missing project files:", *missing, sep="\n- ", file=sys.stderr)

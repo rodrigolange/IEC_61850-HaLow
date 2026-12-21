@@ -127,15 +127,23 @@ The application always includes a visible **Exit** button.
 ## Using the GUI
 
 1. Choose a preset or edit the topology and GOOSE fields in **Configure**.
-   Simulation duration is entered as hours and converted to seconds for ns-3.
-2. Select **Check installation**. If anything is missing, select
+   This remains the fixed-pair workflow. Simulation duration is entered as
+   hours and converted to seconds for ns-3.
+2. To find a scalability boundary, open **Capacity Sweep**. Choose the starting
+   pair count, increment, maximum, TT requirement, seeds per load, and required
+   consecutive zero-compliance loads. The sweep reuses the duration, radio,
+   packet, and processing parameters from **Configure** while overriding only
+   pair count and seed.
+3. Select **Check installation**. If anything is missing, select
    **Install / Repair**.
    **Manual installation** shows copyable step-by-step commands inside the GUI.
-3. Select **Run simulation**. Build and simulator output is streamed into
-   **Run & Logs**.
-4. When the run completes, **Results** shows delivery statistics, the maximum
+4. Select **Run simulation** or **Run capacity sweep**. Build and simulator
+   output is streamed into **Run & Logs**.
+5. When a fixed run completes, **Results** shows delivery statistics, the maximum
    and per-event latency plot, TT-class compliance, and the publisher-IED table.
-5. Use **Open folder** to access the run's configuration, log, and CSV files.
+   A completed sweep returns to **Capacity Sweep** and shows the selected TT
+   compliance curve, tested loads, and confirmed zero boundary.
+6. Use **Open folder** to access the configuration, logs, and CSV files.
 
 Every run is self-contained under `runs/<timestamp>_n<pairs>_seed<seed>/`:
 
@@ -143,6 +151,14 @@ Every run is self-contained under `runs/<timestamp>_n<pairs>_seed<seed>/`:
 - `events.csv` — one record per physical state change;
 - `tt_compliance.csv` — TT6–TT1 and TT0 summaries;
 - `run.log` — complete console output.
+
+A capacity sweep is stored under `runs/<timestamp>_sweep_<tt>/`. It contains
+`sweep_configuration.json`, `sweep_summary.csv` (one row per seed),
+`sweep_levels.csv` (pooled rows per load), `sweep_result.txt`, and a subfolder
+for every fixed simulation. A load is considered zero-compliance only when
+every seed generated at least one event and no message met the selected TT
+deadline. The sweep stops after the configured number of consecutive such
+loads or at the maximum pair count.
 
 ## Command-line use
 
