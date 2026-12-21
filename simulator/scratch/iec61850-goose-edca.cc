@@ -1280,32 +1280,31 @@ private:
   Time m_stop;
 };
 
-/** Global source of synchronized 2..5-sensor coincident event bursts. */
+/** Global source of synchronized, fixed-size coincident event bursts. */
 class CoincidentBurstGenerator : public Object
 {
 public:
-  CoincidentBurstGenerator () : m_running (false)
+  CoincidentBurstGenerator () : m_running (false), m_count (0)
   {
     m_intervalRv = CreateObject<UniformRandomVariable> ();
-    m_countRv = CreateObject<UniformRandomVariable> ();
     m_selectionRv = CreateObject<UniformRandomVariable> ();
   }
 
   void Configure (const std::vector<Ptr<GoosePublisher> > &publishers, Time stopTime,
-                  double eventMinSeconds, double eventMaxSeconds)
+                  double eventMinSeconds, double eventMaxSeconds, uint32_t count)
   {
     m_publishers = publishers;
     m_stopTime = stopTime;
     m_eventMinSeconds = eventMinSeconds;
     m_eventMaxSeconds = eventMaxSeconds;
+    m_count = count;
   }
 
   int64_t AssignStreams (int64_t stream)
   {
     m_intervalRv->SetStream (stream);
-    m_countRv->SetStream (stream + 1);
-    m_selectionRv->SetStream (stream + 2);
-    return 3;
+    m_selectionRv->SetStream (stream + 1);
+    return 2;
   }
 
   void Start (void)
@@ -1338,8 +1337,6 @@ private:
         return;
       }
 
-    const uint32_t maxCount = std::min<uint32_t> (5, m_publishers.size ());
-    const uint32_t count = m_countRv->GetInteger (2, maxCount);
     std::vector<uint32_t> available;
     for (uint32_t i = 0; i < m_publishers.size (); ++i)
       {
@@ -1347,7 +1344,7 @@ private:
       }
 
     // Partial Fisher-Yates shuffle: gives a unique, uniform subset.
-    for (uint32_t i = 0; i < count; ++i)
+    for (uint32_t i = 0; i < m_count; ++i)
       {
         const uint32_t j = m_selectionRv->GetInteger (i, available.size () - 1);
         std::swap (available[i], available[j]);
@@ -1361,10 +1358,10 @@ private:
   EventId m_event;
   std::vector<Ptr<GoosePublisher> > m_publishers;
   Ptr<UniformRandomVariable> m_intervalRv;
-  Ptr<UniformRandomVariable> m_countRv;
   Ptr<UniformRandomVariable> m_selectionRv;
   double m_eventMinSeconds;
   double m_eventMaxSeconds;
+  uint32_t m_count;
 };
 
 } // anonymous namespace
@@ -1385,6 +1382,7 @@ main (int argc, char *argv[])
   bool enableGooseEvents = true;
   double eventMinSeconds = DEFAULT_EVENT_MIN_SECONDS;
   double eventMaxSeconds = DEFAULT_EVENT_MAX_SECONDS;
+  uint32_t coincidentIeds = 2;
   bool enableSv = false;
   uint32_t nSvPairs = 1;
   uint32_t svSize = 140;
@@ -1412,6 +1410,7 @@ main (int argc, char *argv[])
   cmd.AddValue ("enableGooseEvents", "Enable random independent and coincident GOOSE state changes", enableGooseEvents);
   cmd.AddValue ("eventMin", "Minimum random GOOSE event interval in seconds", eventMinSeconds);
   cmd.AddValue ("eventMax", "Maximum random GOOSE event interval in seconds", eventMaxSeconds);
+  cmd.AddValue ("coincidentIeds", "Exact simultaneous GOOSE publishers; 0 disables coincident events", coincidentIeds);
   cmd.AddValue ("enableSv", "Enable periodic Sampled Values traffic", enableSv);
   cmd.AddValue ("nSvPairs", "Number of SV publisher/subscriber pairs", nSvPairs);
   cmd.AddValue ("svSize", "SV MSDU size in bytes before LLC/SNAP and 802.11 overhead", svSize);
@@ -1436,6 +1435,8 @@ main (int argc, char *argv[])
                    "IED processing delays cannot be negative");
   NS_ABORT_MSG_IF (eventMinSeconds <= 0.0 || eventMaxSeconds < eventMinSeconds,
                    "Require 0 < eventMin <= eventMax");
+  NS_ABORT_MSG_IF (coincidentIeds > nPairs,
+                   "--coincidentIeds cannot exceed --nPairs");
   NS_ABORT_MSG_IF (enableSv && nSvPairs < 1, "--nSvPairs must be at least 1");
   NS_ABORT_MSG_IF (svSize < 12 || svRateHz <= 0.0 || svTid > 7,
                    "Require svSize >= 12, svRate > 0 and svTid in 0..7");
@@ -1652,10 +1653,11 @@ main (int argc, char *argv[])
     }
 
   Ptr<CoincidentBurstGenerator> bursts;
-  if (enableGooseEvents && nPairs >= 2)
+  if (enableGooseEvents && coincidentIeds > 0)
     {
       bursts = CreateObject<CoincidentBurstGenerator> ();
-      bursts->Configure (publishers, stopTime, eventMinSeconds, eventMaxSeconds);
+      bursts->Configure (publishers, stopTime, eventMinSeconds, eventMaxSeconds,
+                         coincidentIeds);
       bursts->AssignStreams (nextStream);
       Simulator::Schedule (Seconds (WARMUP_SECONDS),
         &CoincidentBurstGenerator::Start, bursts);
@@ -1670,7 +1672,8 @@ main (int argc, char *argv[])
             << "  GOOSE MSDU=" << gooseSize << " bytes, IED processing="
             << publisherProcessingMs << "+" << subscriberProcessingMs << " ms\n"
             << "  GOOSE events=" << (enableGooseEvents ? "enabled" : "disabled")
-            << ", interval=" << eventMinSeconds << ".." << eventMaxSeconds << " s\n";
+            << ", interval=" << eventMinSeconds << ".." << eventMaxSeconds
+            << " s, simultaneous publishers=" << coincidentIeds << "\n";
   std::cout << "  SV=" << (enableSv ? "enabled" : "disabled");
   if (enableSv)
     {

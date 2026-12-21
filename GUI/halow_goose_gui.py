@@ -69,16 +69,16 @@ FIELD_SPECS = (
               "Each pair contains one publisher and one subscriber IED."),
     FieldSpec("gooseSize", "GOOSE MSDU", "bytes", int, 16, 4095,
               "Packet size before LLC/SNAP and IEEE 802.11 overhead."),
-    FieldSpec("T0", "Heartbeat T0", "ms", float, 0.001, 60000,
-              "Stable-state publication interval."),
-    FieldSpec("T1", "Initial retry T1", "ms", float, 0.001, 59999,
-              "First event retransmission interval; it must be below T0."),
+    FieldSpec("T0", "MaxTime (T0 heartbeat)", "ms", float, 0.001, 60000,
+              "Maximum interval used for stable-state heartbeat publications."),
+    FieldSpec("T1", "MinTime (T1 retry)", "ms", float, 0.001, 59999,
+              "Minimum interval before the first event retransmission."),
     FieldSpec("BeaconInterval", "Beacon interval", "µs", int, 1000, 10000000,
               "IEEE 802.11ah AP beacon interval."),
     FieldSpec("rho", "Deployment radius", "m", float, 0, 10000,
               "Maximum station distance from the central AP."),
-    FieldSpec("seed", "Random seed", "", int, 1, 4294967295,
-              "ns-3 global random-number seed."),
+    FieldSpec("runs", "Runs per scenario", "runs", int, 1, 10000,
+              "Independent repetitions; random seeds are assigned automatically."),
     FieldSpec("publisherProcessingMs", "Publisher processing", "ms", float, 0, 10000,
               "Physical event to MAC enqueue processing delay."),
     FieldSpec("subscriberProcessingMs", "Subscriber processing", "ms", float, 0, 10000,
@@ -87,6 +87,8 @@ FIELD_SPECS = (
               "Minimum interval for random GOOSE state changes."),
     FieldSpec("eventMax", "Maximum event interval", "s", float, 0.001, 86400,
               "Maximum interval for random GOOSE state changes."),
+    FieldSpec("coincidentIeds", "Simultaneous GOOSE events", "IEDs", int, 0, 1000,
+              "Exact publishers triggered together; 0 disables coincident events."),
     FieldSpec("nSvPairs", "SV IED pairs", "pairs", int, 1, 1000,
               "Each pair contains one SV publisher and intended subscriber."),
     FieldSpec("svSize", "SV MSDU", "bytes", int, 12, 4095,
@@ -104,8 +106,8 @@ FIELD_SPECS = (
 )
 
 PRESETS = {
-    "Quick test": {"simHours": 0.005555556, "nPairs": 2, "rho": 0, "seed": 1},
-    "WiP baseline": {"simHours": 0.180555556, "nPairs": 10, "rho": 100, "seed": 1},
+    "Quick test": {"simHours": 0.005555556, "nPairs": 2, "rho": 0, "runs": 1},
+    "WiP baseline": {"simHours": 0.180555556, "nPairs": 10, "rho": 100, "runs": 1},
     "Paper T1-1": {
         "simHours": 0.005555556, "nPairs": 3, "gooseSize": 160,
         "T0": 31, "T1": 2, "rho": 0, "enableGooseEvents": False,
@@ -113,7 +115,7 @@ PRESETS = {
         "svRate": 4800, "svTid": 7, "enablePtp": False,
         "ptpSize": 255, "ptpPeriod": 1000, "ptpTid": 3,
     },
-    "One hour": {"simHours": 1, "nPairs": 10, "rho": 100, "seed": 1},
+    "One hour": {"simHours": 1, "nPairs": 10, "rho": 100, "runs": 1},
 }
 
 
@@ -336,10 +338,10 @@ class SimulatorGui:
             "Adds one PTP publisher/subscriber flow.", self.enable_ptp,
         )
 
-        network_keys = {"simHours", "nPairs", "BeaconInterval", "rho", "seed"}
+        network_keys = {"simHours", "nPairs", "BeaconInterval", "rho", "runs"}
         goose_keys = {
             "gooseSize", "T0", "T1", "publisherProcessingMs",
-            "subscriberProcessingMs", "eventMin", "eventMax",
+            "subscriberProcessingMs", "eventMin", "eventMax", "coincidentIeds",
         }
         sv_keys = {"nSvPairs", "svSize", "svRate", "svTid"}
         ptp_keys = {"ptpSize", "ptpPeriod", "ptpTid"}
@@ -477,13 +479,12 @@ class SimulatorGui:
         setup.pack(fill="both", expand=True, padx=20, pady=20)
         self._section_title(
             setup, "Zero-compliance capacity sweep",
-            "Uses duration, radio and GOOSE parameters from Configure. Pair count and seed are swept here.",
+            "Uses duration, radio and GOOSE parameters from Configure. Pair count is swept here.",
         )
         self._add_sweep_field(setup, "Starting IED pairs", "First publisher/subscriber pair count.", "startPairs", 2)
         self._add_sweep_field(setup, "Pair increment", "Pairs added after each tested load.", "pairStep", 2)
         self._add_sweep_field(setup, "Maximum IED pairs", "Safety limit if zero compliance is not reached.", "maxPairs", 100)
-        self._add_sweep_field(setup, "Seeds per load", "Consecutive random seeds tested at every load.", "seeds", 3)
-        self._add_sweep_field(setup, "First seed", "First ns-3 seed; later seeds are consecutive.", "firstSeed", 1)
+        self._add_sweep_field(setup, "Runs per pair count", "Independent repetitions at every tested load.", "runs", 3)
         self._add_sweep_field(setup, "Zero levels to confirm", "Consecutive loads with zero compliant messages.", "confirmLevels", 2)
 
         ctk.CTkLabel(
@@ -503,7 +504,7 @@ class SimulatorGui:
 
         ctk.CTkLabel(
             setup,
-            text="A load counts as zero only if every seed generated events and none met the selected deadline.",
+            text="A load counts as zero only if every run generated events and none met the selected deadline.",
             text_color=IPADOS_SECONDARY_LABEL, font=self._font(9),
             justify="left", wraplength=390,
         ).pack(anchor="w", pady=(14, 12))
@@ -558,7 +559,7 @@ class SimulatorGui:
             wrap="none",
         )
         self.sweep_table.pack(fill="x", padx=12, pady=(6, 12))
-        self.sweep_table.insert("end", "Pairs  Total IEDs  Messages       Compliance  All seeds zero\n")
+        self.sweep_table.insert("end", "Pairs  Total IEDs  Messages       Compliance  All runs zero\n")
         self.sweep_table.configure(state="disabled")
 
     def _draw_empty_sweep(self):
@@ -737,9 +738,11 @@ class SimulatorGui:
                 )
             values[spec.key] = value
         if float(values["T1"]) >= float(values["T0"]):
-            raise ValueError("Initial retry T1 must be smaller than heartbeat T0.")
+            raise ValueError("MinTime (T1) must be smaller than MaxTime (T0).")
         if float(values["eventMax"]) < float(values["eventMin"]):
             raise ValueError("Maximum event interval must not be below the minimum.")
+        if bool(self.enable_goose_events.get()) and int(values["coincidentIeds"]) > int(values["nPairs"]):
+            raise ValueError("Simultaneous GOOSE events cannot exceed the configured GOOSE IED pairs.")
         values["enableGooseEvents"] = self.enable_goose_events.get()
         values["enableSv"] = self.enable_sv.get()
         values["enablePtp"] = self.enable_ptp.get()
@@ -751,8 +754,7 @@ class SimulatorGui:
             "startPairs": "Starting IED pairs",
             "pairStep": "Pair increment",
             "maxPairs": "Maximum IED pairs",
-            "seeds": "Seeds per load",
-            "firstSeed": "First seed",
+            "runs": "Runs per pair count",
             "confirmLevels": "Zero levels to confirm",
         }
         values: dict[str, int | str] = {}
@@ -769,8 +771,8 @@ class SimulatorGui:
             raise ValueError("Starting IED pairs must not exceed maximum IED pairs.")
         if int(values["maxPairs"]) > 1000:
             raise ValueError("Maximum IED pairs must not exceed 1000.")
-        if int(values["firstSeed"]) + int(values["seeds"]) - 1 > 4294967295:
-            raise ValueError("The requested seed range exceeds ns-3's limit.")
+        if int(values["runs"]) > 10000:
+            raise ValueError("Runs per pair count must not exceed 10000.")
         values["ttClass"] = self.sweep_tt_class.get()
         return values
 
@@ -1002,24 +1004,24 @@ Generated build files stay local and are excluded from Git.
             return
 
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        run_name = f"{stamp}_n{int(config['nPairs'])}_seed{int(config['seed'])}"
+        run_name = f"{stamp}_n{int(config['nPairs'])}_runs{int(config['runs'])}"
         run_dir = RUNS_DIR / run_name
         run_dir.mkdir(parents=True, exist_ok=False)
-        with (run_dir / "configuration.json").open("w", encoding="utf-8") as stream:
+        with (run_dir / "scenario_configuration.json").open("w", encoding="utf-8") as stream:
             json.dump(config, stream, indent=2)
 
         relative_run = run_dir.relative_to(PROJECT_ROOT).as_posix()
-        arguments = ["--run-dir", relative_run]
+        arguments = ["--scenario-dir", relative_run, f"--runs={int(config['runs'])}"]
         arguments.append(f"--simTime={format_number(config['simTime'])}")
         for spec in FIELD_SPECS:
-            if spec.key == "simHours":
+            if spec.key in {"simHours", "runs"}:
                 continue
             arguments.append(f"--{spec.key}={format_number(config[spec.key])}")
         for key in ("enableGooseEvents", "enableSv", "enablePtp"):
             arguments.append(f"--{key}={str(bool(config[key])).lower()}")
         self.run_path_text.set(str(run_dir))
         self._start_process(
-            self._wsl_command("./scripts/run_simulation.sh", *arguments),
+            self._wsl_command("./scripts/run_scenario.sh", *arguments),
             "running", run_dir,
         )
 
@@ -1037,14 +1039,23 @@ Generated build files stay local and are excluded from Git.
                 parent=self.root,
             )
             return
+        if int(fixed_config["coincidentIeds"]) > int(sweep_config["startPairs"]):
+            messagebox.showerror(
+                "Too many simultaneous events",
+                "Simultaneous GOOSE events cannot exceed the starting IED-pair count.",
+                parent=self.root,
+            )
+            return
 
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         sweep_name = f"{stamp}_sweep_{sweep_config['ttClass'].lower()}"
         sweep_dir = RUNS_DIR / sweep_name
         sweep_dir.mkdir(parents=True, exist_ok=False)
+        capacity_parameters = dict(fixed_config)
+        capacity_parameters["runs"] = int(sweep_config["runs"])
         saved_config = {
             "mode": "capacity_sweep",
-            "fixedParameters": fixed_config,
+            "fixedParameters": capacity_parameters,
             "sweep": sweep_config,
         }
         with (sweep_dir / "sweep_configuration.json").open("w", encoding="utf-8") as stream:
@@ -1057,13 +1068,12 @@ Generated build files stay local and are excluded from Git.
             f"--pair-step={sweep_config['pairStep']}",
             f"--max-pairs={sweep_config['maxPairs']}",
             f"--tt-class={sweep_config['ttClass']}",
-            f"--seeds={sweep_config['seeds']}",
-            f"--first-seed={sweep_config['firstSeed']}",
+            f"--runs={sweep_config['runs']}",
             f"--confirm-levels={sweep_config['confirmLevels']}",
             f"--simTime={format_number(fixed_config['simTime'])}",
         ]
         for spec in FIELD_SPECS:
-            if spec.key in {"simHours", "nPairs", "seed"}:
+            if spec.key in {"simHours", "nPairs", "runs"}:
                 continue
             arguments.append(f"--{spec.key}={format_number(fixed_config[spec.key])}")
         for key in ("enableGooseEvents", "enableSv", "enablePtp"):
@@ -1072,7 +1082,7 @@ Generated build files stay local and are excluded from Git.
         self.sweep_path_text.set(str(sweep_dir))
         self.run_path_text.set(str(sweep_dir))
         self._start_process(
-            self._wsl_command("./scripts/run_capacity_sweep.sh", *arguments),
+            self._wsl_command("./scripts/run_capacity_campaign.sh", *arguments),
             "sweeping", sweep_dir,
         )
 
@@ -1164,7 +1174,8 @@ Generated build files stay local and are excluded from Git.
         x_values = [int(row["total_ieds"]) for row in rows]
         y_values = [float(row["event_compliance_percent"]) for row in rows]
         zero_x = [
-            int(row["total_ieds"]) for row in rows if row.get("all_seeds_zero") == "1"
+            int(row["total_ieds"]) for row in rows
+            if row.get("all_runs_zero", row.get("all_seeds_zero")) == "1"
         ]
         self.sweep_axis.clear()
         self._style_axis(self.sweep_axis, f"{tt_class} message compliance by system size")
@@ -1175,7 +1186,7 @@ Generated build files stay local and are excluded from Git.
         if zero_x:
             self.sweep_axis.scatter(
                 zero_x, [0.0] * len(zero_x), color=IPADOS_RED, marker="X", s=70,
-                label="All seeds zero", zorder=4,
+                label="All runs zero", zorder=4,
             )
         self.sweep_axis.set_xlabel("Total communicating IEDs (publishers + subscribers)")
         self.sweep_axis.set_ylabel("Compliant messages (%)")
@@ -1187,12 +1198,13 @@ Generated build files stay local and are excluded from Git.
         self.sweep_canvas.draw_idle()
 
         lines = [
-            "Pairs  Total IEDs  Messages       Compliance  All seeds zero",
+            "Pairs  Total IEDs  Messages       Compliance  All runs zero",
             "─────  ──────────  ─────────────  ──────────  ──────────────",
         ]
         for row in rows:
             messages = f"{row['event_compliant']}/{row['event_total']}"
-            zero = "yes" if row.get("all_seeds_zero") == "1" else "no"
+            zero_value = row.get("all_runs_zero", row.get("all_seeds_zero"))
+            zero = "yes" if zero_value == "1" else "no"
             lines.append(
                 f"{int(row['pair_count']):>5}  {int(row['total_ieds']):>10}  "
                 f"{messages:>13}  {float(row['event_compliance_percent']):>9.2f}%  {zero:>14}"
@@ -1366,7 +1378,9 @@ def self_test() -> int:
         PROJECT_ROOT / "simulator" / "scratch" / "iec61850-traffic-model.h",
         PROJECT_ROOT / "scripts" / "install_wsl.sh",
         PROJECT_ROOT / "scripts" / "run_simulation.sh",
-        PROJECT_ROOT / "scripts" / "run_capacity_sweep.sh",
+        PROJECT_ROOT / "scripts" / "run_scenario.sh",
+        PROJECT_ROOT / "scripts" / "run_capacity_campaign.sh",
+        PROJECT_ROOT / "scripts" / "aggregate_results.py",
     ) if not path.exists()]
     if missing:
         print("Missing project files:", *missing, sep="\n- ", file=sys.stderr)

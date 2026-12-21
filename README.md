@@ -30,6 +30,10 @@ process-bus workloads while keeping every data hop on HaLow.
   increments `stNum`; repeated copies of that state increment `sqNum`.
 - **TAL:** Time Allowed to Live. A subscriber treats a publication state as
   stale if a valid refresh does not arrive within this announced interval.
+- **MinTime / T1:** configured minimum interval before the first event
+  retransmission. The simulator doubles subsequent burst intervals.
+- **MaxTime / T0:** configured maximum publication interval and stable-state
+  GOOSE heartbeat period.
 - **SV:** Sampled Values traffic is modeled as a configurable periodic Layer-2
   publisher/subscriber stream. The T1-1 preset uses 140-byte MSDUs at 4800
   frames/s per publisher.
@@ -59,8 +63,9 @@ The default GUI configuration uses one central AP, 10 publisher IEDs, and 10
 subscriber IEDs distributed within a 100 m radius. After a five-second
 association warm-up, publishers send one-second steady-state heartbeats.
 Independent state changes occur at uniformly distributed intervals between
-five and ten minutes. Additional coincident bursts select two to five
-publishers and trigger their state changes at exactly the same simulation time.
+five and ten minutes. Additional coincident bursts trigger the GUI-selected
+number of publishers at exactly the same simulation time; setting it to zero
+disables coincident events.
 
 Every event starts an immediate primary GOOSE publication followed by the
 configured exponential retransmission curve. The AP forwards each frame over a
@@ -165,13 +170,14 @@ The application always includes a visible **Exit** button.
 ## Using the GUI
 
 1. Choose a preset or edit the topology, GOOSE, SV, and PTP fields in **Configure**.
-   This remains the fixed-pair workflow. Simulation duration is entered as
-   hours and converted to seconds for ns-3.
+   Set **Runs per scenario** to repeat the same configuration independently.
+   Simulation duration is entered as hours and converted to seconds for ns-3.
 2. To find a scalability boundary, open **Capacity Sweep**. Choose the starting
-   pair count, increment, maximum, TT requirement, seeds per load, and required
+   pair count, increment, maximum, TT requirement, runs per pair count, and required
    consecutive zero-compliance loads. The sweep reuses the duration, radio,
-   packet, and processing parameters from **Configure** while overriding only
-   pair count and seed.
+   packet, and processing parameters from **Configure** while varying pair count.
+   Random seeds are assigned internally and retained in the exported results;
+   they are not GUI inputs.
 3. Select **Check installation**. If anything is missing, select
    **Install / Repair**.
    **Manual installation** shows copyable step-by-step commands inside the GUI.
@@ -183,21 +189,31 @@ The application always includes a visible **Exit** button.
    compliance curve, tested loads, and confirmed zero boundary.
 6. Use **Open folder** to access the configuration, logs, and CSV files.
 
-Every run is self-contained under `runs/<timestamp>_n<pairs>_seed<seed>/`:
+Every fixed scenario is stored under `runs/<timestamp>_n<pairs>_runs<count>/`.
+Its CSV files use UTF-8 with an Excel-compatible byte-order mark and include:
 
-- `configuration.json` — exact GUI inputs;
-- `events.csv` — one record per physical state change;
-- `tt_compliance.csv` — TT6–TT1 and TT0 summaries;
-- `stream_metrics.csv` — per-flow GOOSE, SV and PTP delivery and response time;
-- `run.log` — complete console output.
+- `results.csv` — one comprehensive row per run, including the complete
+  configuration, automatic random seed, event totals, reliability, latency
+  statistics, TT1–TT6/TT0 results, and GOOSE/SV/PTP frame statistics;
+- `events.csv` — every physical event from every run, with run and configuration
+  columns repeated so the file can be filtered directly in Excel;
+- `tt_compliance_runs.csv` and `stream_metrics_runs.csv` — per-run TT and
+  per-flow detail;
+- `tt_compliance.csv` and `stream_metrics.csv` — pooled campaign summaries used
+  when the GUI reloads the campaign;
+- `scenario_configuration.json` — exact GUI inputs;
+- `scenario.log` — the full campaign console log with clearly separated runs;
+- `run_001/`, `run_002/`, and so on — original simulator CSVs and `run.log` for
+  each individual run.
 
 A capacity sweep is stored under `runs/<timestamp>_sweep_<tt>/`. It contains
-`sweep_configuration.json`, `sweep_summary.csv` (one row per seed),
-`sweep_levels.csv` (pooled rows per load), `sweep_result.txt`, and a subfolder
-for every fixed simulation. A load is considered zero-compliance only when
-every seed generated at least one event and no message met the selected TT
-deadline. The sweep stops after the configured number of consecutive such
-loads or at the maximum pair count.
+`sweep_configuration.json`, `results.csv`, the combined detailed CSVs,
+`sweep_summary.csv` (one row per run), `sweep_levels.csv` (pooled rows per pair
+count), `sweep_result.txt`, `sweep.log`, and a subfolder for every individual
+run. A load is considered zero-compliance only when every run generated at
+least one event and no message met the selected TT deadline. The sweep stops
+after the configured number of consecutive such loads or at the maximum pair
+count.
 
 ## Command-line use
 
@@ -206,13 +222,13 @@ The same workflow works without the GUI:
 ```powershell
 $Repo = (Get-Location).Path
 wsl --cd $Repo bash ./scripts/check_installation.sh
-wsl --cd $Repo bash ./scripts/run_simulation.sh `
-  --run-dir runs/example `
+wsl --cd $Repo bash ./scripts/run_scenario.sh `
+  --scenario-dir runs/example --runs=5 `
   --simTime=650 --nPairs=10 --gooseSize=200 `
   --T0=1000 --T1=2 --BeaconInterval=102400 `
-  --rho=100 --seed=1 `
+  --rho=100 `
   --publisherProcessingMs=0 --subscriberProcessingMs=0 `
-  --enableGooseEvents=true --eventMin=300 --eventMax=600 `
+  --enableGooseEvents=true --eventMin=300 --eventMax=600 --coincidentIeds=2 `
   --enableSv=false --nSvPairs=1 --svSize=140 --svRate=4800 --svTid=7 `
   --enablePtp=false --ptpSize=255 --ptpPeriod=1000 --ptpTid=3
 ```
@@ -220,8 +236,8 @@ wsl --cd $Repo bash ./scripts/run_simulation.sh `
 From an Ubuntu/WSL shell, omit the `wsl --cd $Repo bash` prefix:
 
 ```bash
-bash scripts/run_simulation.sh --run-dir runs/example \
-  --simTime=650 --nPairs=10 --rho=100 --seed=1
+bash scripts/run_scenario.sh --scenario-dir runs/example --runs=5 \
+  --simTime=650 --nPairs=10 --rho=100
 ```
 
 To rebuild explicitly:
