@@ -21,9 +21,8 @@ simulator/.waf3-*/
 simulator/**/__pycache__/
 simulator/**/*.pyc
 
-# Generated simulations and paper/report workspace
+# Generated simulations
 runs/
-[Rr]eport/
 
 # Campaign console logs are regenerated from the retained scripts and CSV data
 simulator/results/**/*.log
