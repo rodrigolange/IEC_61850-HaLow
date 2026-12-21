@@ -43,6 +43,8 @@ The publisher correctly captures several traffic characteristics useful for late
 - idle publications occur every `T0` while `stNum` remains unchanged and `sqNum` increases;
 - the GUI identifies `T1` as IEC MinTime and `T0` as IEC MaxTime, and exposes
   the exact number of publishers triggered by each coincident event;
+- the general timing defaults follow the ABB SSC600 documented values of
+  4 ms MinTime and 10,000 ms MaxTime; scenario presets may override them;
 - an event cancels the pending timer, increments `stNum`, resets `sqNum`, records the physical-event timestamp, and publishes immediately;
 - repetitions keep the same state number and increase the sequence number;
 - a lost primary copy may be recovered by a repetition, and latency is measured from event onset to the first accepted copy.

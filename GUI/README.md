@@ -23,6 +23,8 @@ physical-event switch, optional periodic SV traffic (pair count, size, rate and
 TID), and optional PTP background traffic (size, period and TID). A simultaneous
 count of zero disables coincident events. The **Paper T1-1** preset provides the
 paper-inspired wireless workload without Ethernet or VLANs.
+The general defaults use the ABB SSC600 values of 4 ms MinTime and 10,000 ms
+MaxTime; the paper preset retains its scenario-specific 2 ms and 31 ms values.
 Completed campaigns include Excel-ready CSVs with configuration, reliability,
 latency, TT compliance, and per-flow response-time information.
 

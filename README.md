@@ -61,7 +61,10 @@ process-bus workloads while keeping every data hop on HaLow.
 
 The default GUI configuration uses one central AP, 10 publisher IEDs, and 10
 subscriber IEDs distributed within a 100 m radius. After a five-second
-association warm-up, publishers send one-second steady-state heartbeats.
+association warm-up, publishers use the ABB SSC600 timing profile: 4 ms
+MinTime and 10,000 ms MaxTime/steady-state heartbeat. These documented device
+values replace synthetic timing defaults while remaining editable in the GUI
+([ABB SSC600 Engineering Manual](https://library.e.abb.com/public/93a21ceb03aa4a18bc8d7f55b89ff01b/SSC600_eng_758920_ENh.pdf#page=115)).
 Independent state changes occur at uniformly distributed intervals between
 five and ten minutes. Additional coincident bursts trigger the GUI-selected
 number of publishers at exactly the same simulation time; setting it to zero
@@ -225,7 +228,7 @@ wsl --cd $Repo bash ./scripts/check_installation.sh
 wsl --cd $Repo bash ./scripts/run_scenario.sh `
   --scenario-dir runs/example --runs=5 `
   --simTime=650 --nPairs=10 --gooseSize=200 `
-  --T0=1000 --T1=2 --BeaconInterval=102400 `
+  --T0=10000 --T1=4 --BeaconInterval=102400 `
   --rho=100 `
   --publisherProcessingMs=0 --subscriberProcessingMs=0 `
   --enableGooseEvents=true --eventMin=300 --eventMax=600 --coincidentIeds=2 `

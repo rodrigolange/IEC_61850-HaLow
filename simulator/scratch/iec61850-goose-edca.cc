@@ -684,7 +684,7 @@ class GoosePublisher : public Application
 {
 public:
   GoosePublisher ()
-    : m_pairId (0), m_t0 (Seconds (1)), m_t1 (MilliSeconds (2)),
+    : m_pairId (0), m_t0 (Seconds (10)), m_t1 (MilliSeconds (4)),
       m_stats (0), m_stNum (0), m_sqNum (0), m_eventStartNs (0),
       m_eventKind (EVENT_INDEPENDENT), m_inBurst (false), m_running (false),
       m_eventsEnabled (true), m_eventMinSeconds (DEFAULT_EVENT_MIN_SECONDS),
@@ -1371,8 +1371,8 @@ main (int argc, char *argv[])
 {
   double simTime = 3600.0;
   uint32_t gooseSize = 200;
-  double t0Ms = 1000.0;
-  double t1Ms = 2.0;
+  double t0Ms = 10000.0;
+  double t1Ms = 4.0;
   uint64_t beaconIntervalUs = 102400;
   double rho = 100.0;
   uint32_t seed = 1;
